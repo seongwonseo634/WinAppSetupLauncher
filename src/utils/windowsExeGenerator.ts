@@ -3788,7 +3788,50 @@ ${progInitLines}
                 {
                     if (!HasExecutableExt(directFile)) continue;
                     string directFileName = Path.GetFileName(directFile);
-                    if (!Programs.Any(p => p.CategoryId == catEntry.Id && NormalizeRelPath(p.ExeName).Equals(directFileName, StringComparison.OrdinalIgnoreCase)))
+                    string dfLowerLeaf = (Path.GetFileNameWithoutExtension(directFileName) ?? "").ToLowerInvariant();
+                    bool dfAvoid = false;
+                    foreach (string dfAvoidTok in AvoidFileTokens)
+                    {
+                        if (dfLowerLeaf.Contains(dfAvoidTok))
+                        {
+                            dfAvoid = true;
+                            break;
+                        }
+                    }
+                    if (dfAvoid) continue;
+
+                    ProgramDef dfExactProg = Programs.FirstOrDefault(p =>
+                        p.CategoryId == catEntry.Id &&
+                        NormalizeRelPath(p.ExeName).Equals(directFileName, StringComparison.OrdinalIgnoreCase));
+
+                    ProgramDef dfLinkTarget = Programs.FirstOrDefault(dfCand =>
+                    {
+                        if (dfCand.CategoryId != catEntry.Id) return false;
+                        if (dfExactProg != null && dfCand.Id == dfExactProg.Id) return false;
+                        string dfCandRel = NormalizeRelPath(dfCand.ExeName);
+                        if (!string.IsNullOrEmpty(dfCandRel) && File.Exists(Path.Combine(subCatDir, dfCandRel))) return false;
+                        string dfCandStem = string.IsNullOrEmpty(dfCandRel) ? "" : Path.GetFileNameWithoutExtension(dfCandRel);
+                        List<string> dfCandKws = BuildKeywords(dfCand.NameKo, dfCand.NameEn, dfCandStem);
+                        return MatchesProgramIdentity(directFile, subCatDir, dfCandKws, dfCandStem, IsGenericEntryName(dfCandStem));
+                    });
+
+                    if (dfExactProg != null)
+                    {
+                        if (dfLinkTarget != null && dfExactProg.Emoji == "\\ud83d\\udcbf" && dfLinkTarget.Emoji != "\\ud83d\\udcbf")
+                        {
+                            dfLinkTarget.ExeName = directFileName;
+                            Programs.Remove(dfExactProg);
+                            linkedFolders++;
+                        }
+                        continue;
+                    }
+
+                    if (dfLinkTarget != null)
+                    {
+                        dfLinkTarget.ExeName = directFileName;
+                        linkedFolders++;
+                    }
+                    else
                     {
                         string directTitle = Path.GetFileNameWithoutExtension(directFileName);
                         Programs.Add(new ProgramDef

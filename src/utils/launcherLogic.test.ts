@@ -225,6 +225,21 @@ test('mergeScannedEntries handles direct files, links matching folder-packaged c
   assert.equal(photoshop?.exeName, 'Photoshop\\Set-up.exe');
   const faststone = merged.programs.find((p) => p.exeName === 'FastStone Portable\\FSCapture.exe');
   assert.equal(faststone?.nameKo, 'FastStone Portable');
+
+  const directLinked = mergeScannedEntries(
+    DEFAULT_LAUNCHER_CONFIG.categories,
+    DEFAULT_LAUNCHER_CONFIG.programs,
+    [
+      { folderName: '6. 유틸리티', fileName: '7z2606-x64.exe' },
+      { folderName: '6. 유틸리티', fileName: 'unicorn-https-setup.exe' },
+    ]
+  );
+  assert.equal(directLinked.addedCount, 0);
+  assert.equal(directLinked.programs.length, DEFAULT_LAUNCHER_CONFIG.programs.length);
+  assert.equal(directLinked.programs.find((p) => p.id === 'prog-7z')?.exeName, '7z2606-x64.exe');
+  assert.equal(directLinked.programs.find((p) => p.id === 'prog-unicorn')?.exeName, 'unicorn-https-setup.exe');
+  assert.equal(directLinked.programs.find((p) => p.id === 'prog-bandizip')?.exeName, 'Bandizip.exe');
+  assert.equal(directLinked.programs.find((p) => p.id === 'prog-fsviewer')?.exeName, 'FSViewerSetup.exe');
 });
 
 test('reorderProgramRelative reorders within a category and updates categoryId on cross-category row drop', () => {

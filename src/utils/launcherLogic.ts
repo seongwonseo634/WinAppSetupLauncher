@@ -514,6 +514,13 @@ export function mergeScannedEntries(
   let nextPrograms = [...programs];
   let addedCount = 0;
 
+  const scannedKeySet = new Set(
+    entries.map(
+      (e) =>
+        `${e.folderName.trim().toLowerCase()}|${normalizeExeRelativePath(e.fileName).toLowerCase()}`
+    )
+  );
+
   for (const entry of entries) {
     const cleanFolder = entry.folderName.trim();
     const cleanFile = normalizeExeRelativePath(entry.fileName);
@@ -574,14 +581,42 @@ export function mergeScannedEntries(
             })
           : -1;
 
-      if (existingByFolderIdx >= 0) {
-        const existingProg = nextPrograms[existingByFolderIdx];
-        nextPrograms[existingByFolderIdx] = {
+      const leafName = fileSegments[fileSegments.length - 1];
+      const leafStemTok = normalizeSearchToken(
+        leafName.replace(EXECUTABLE_EXT_REGEX, '')
+      );
+      const existingByDirectIdx =
+        existingByFolderIdx < 0 && fileSegments.length === 1 && leafStemTok.length >= 2
+          ? nextPrograms.findIndex((p) => {
+              if (p.categoryId !== category!.id) return false;
+              const curKey = `${cleanFolder.toLowerCase()}|${normalizeExeRelativePath(p.exeName).toLowerCase()}`;
+              if (scannedKeySet.has(curKey)) return false;
+              const hints = extractProgramHints([
+                p.nameKo,
+                p.nameEn,
+                normalizeExeRelativePath(p.exeName),
+              ]);
+              return hints.some(
+                (h) =>
+                  leafStemTok === h ||
+                  (h.length >= 3 &&
+                    leafStemTok.length >= 3 &&
+                    (leafStemTok.includes(h) || h.includes(leafStemTok))) ||
+                  (h.length === 2 && leafStemTok.startsWith(h))
+              );
+            })
+          : -1;
+
+      const linkIdx =
+        existingByFolderIdx >= 0 ? existingByFolderIdx : existingByDirectIdx;
+
+      if (linkIdx >= 0) {
+        const existingProg = nextPrograms[linkIdx];
+        nextPrograms[linkIdx] = {
           ...existingProg,
           exeName: cleanFile,
         };
       } else {
-        const leafName = fileSegments[fileSegments.length - 1];
         const baseName =
           entry.displayName?.trim() ||
           deriveScannedProgramName(progFolderName || null, leafName);
