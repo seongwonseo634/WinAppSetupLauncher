@@ -30,10 +30,12 @@ import type {
   WorkspaceTab,
 } from './types/launcher';
 import {
+  DEFAULT_INSTALL_DELAY_SECONDS,
   EXECUTABLE_EXT_REGEX,
   addCategory,
   addProgram,
   buildInstallQueue,
+  clampInstallDelaySeconds,
   deleteCategoryAndPrograms,
   deleteProgram,
   deriveScannedProgramName,
@@ -49,6 +51,7 @@ import {
   pickBestExecutableFromList,
   reorderProgramRelative,
   setProgramsSelectionByIds,
+  shouldWaitBetweenInstalls,
   sortCategories,
   toggleProgramSelection,
   updateCategory,
@@ -65,6 +68,7 @@ import { HelpGuideView } from './components/HelpGuideView';
 const STORAGE_CONFIG_KEY = 'winappsetup_launcher_config_v1';
 const STORAGE_THEME_KEY = 'winappsetup_launcher_theme_v1';
 const STORAGE_LANG_KEY = 'winappsetup_launcher_lang_v1';
+const STORAGE_DELAY_KEY = 'winappsetup_launcher_delay_v1';
 
 interface DirectoryHandleLike {
   name: string;
@@ -135,12 +139,31 @@ export default function App() {
     defaultCategoryId: string;
   }>({ open: false, editing: null, defaultCategoryId: 'all' });
 
+  const [installDelaySeconds, setInstallDelaySeconds] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_DELAY_KEY);
+      if (saved !== null) {
+        return clampInstallDelaySeconds(Number(saved));
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_INSTALL_DELAY_SECONDS;
+  });
+
   const [installModal, setInstallModal] = useState<{
     open: boolean;
     single: boolean;
     queue: InstallQueueItem[];
     isRunning: boolean;
-  }>({ open: false, single: false, queue: [], isRunning: false });
+    delayRemainingSec: number | null;
+  }>({
+    open: false,
+    single: false,
+    queue: [],
+    isRunning: false,
+    delayRemainingSec: null,
+  });
 
   const [draggedProgramId, setDraggedProgramId] = useState<string | null>(null);
   const [dropRowTarget, setDropRowTarget] = useState<{
@@ -154,6 +177,11 @@ export default function App() {
 
   const runnerTimerRef = useRef<number | null>(null);
   const dndNoticeTimerRef = useRef<number | null>(null);
+  const installDelayRef = useRef<number>(installDelaySeconds);
+  const lastQueueProgramsRef = useRef<{
+    programs: ProgramItem[];
+    single: boolean;
+  }>({ programs: [], single: false });
 
   const t = UI_COPY[lang];
 
@@ -187,6 +215,15 @@ export default function App() {
       // ignore
     }
   }, [config]);
+
+  useEffect(() => {
+    installDelayRef.current = installDelaySeconds;
+    try {
+      localStorage.setItem(STORAGE_DELAY_KEY, String(installDelaySeconds));
+    } catch {
+      // ignore
+    }
+  }, [installDelaySeconds]);
 
   useEffect(() => {
     return () => {
@@ -227,11 +264,19 @@ export default function App() {
     return counts;
   }, [config.programs]);
 
+  const handleChangeInstallDelay = (seconds: number) => {
+    const clamped = clampInstallDelaySeconds(seconds);
+    installDelayRef.current = clamped;
+    setInstallDelaySeconds(clamped);
+  };
+
   const startQueueRunner = (programsToRun: ProgramItem[], isSingle: boolean) => {
     if (programsToRun.length === 0) return;
     if (runnerTimerRef.current) {
       window.clearTimeout(runnerTimerRef.current);
     }
+
+    lastQueueProgramsRef.current = { programs: programsToRun, single: isSingle };
 
     const initialQueue = buildInstallQueue(
       config.rootFolder,
@@ -245,16 +290,38 @@ export default function App() {
       single: isSingle,
       queue: initialQueue,
       isRunning: true,
+      delayRemainingSec: null,
     });
+
+    const waitBeforeNextInstall = (
+      remainingSec: number,
+      nextIndex: number
+    ) => {
+      const capped = Math.min(remainingSec, installDelayRef.current);
+      if (capped <= 0) {
+        setInstallModal((prev) => ({ ...prev, delayRemainingSec: null }));
+        stepInstall(nextIndex);
+        return;
+      }
+      setInstallModal((prev) => ({ ...prev, delayRemainingSec: capped }));
+      runnerTimerRef.current = window.setTimeout(() => {
+        waitBeforeNextInstall(capped - 1, nextIndex);
+      }, 1000);
+    };
 
     const stepInstall = (index: number) => {
       if (index >= initialQueue.length) {
-        setInstallModal((prev) => ({ ...prev, isRunning: false }));
+        setInstallModal((prev) => ({
+          ...prev,
+          isRunning: false,
+          delayRemainingSec: null,
+        }));
         return;
       }
 
       setInstallModal((prev) => ({
         ...prev,
+        delayRemainingSec: null,
         queue: prev.queue.map((item, idx) =>
           idx === index ? { ...item, status: 'running' } : item
         ),
@@ -275,10 +342,17 @@ export default function App() {
           ),
         }));
 
-        runnerTimerRef.current = window.setTimeout(() => {
-          stepInstall(index + 1);
-        }, 160);
-      }, 380);
+        const currentDelay = installDelayRef.current;
+        if (
+          shouldWaitBetweenInstalls(initialQueue.length, index, currentDelay)
+        ) {
+          waitBeforeNextInstall(currentDelay, index + 1);
+        } else {
+          runnerTimerRef.current = window.setTimeout(() => {
+            stepInstall(index + 1);
+          }, 140);
+        }
+      }, 360);
     };
 
     stepInstall(0);
@@ -1276,11 +1350,37 @@ export default function App() {
           isSingleLaunch={installModal.single}
           queue={installModal.queue}
           isRunning={installModal.isRunning}
+          installDelaySeconds={installDelaySeconds}
+          delayRemainingSec={installModal.delayRemainingSec}
+          onChangeInstallDelay={handleChangeInstallDelay}
+          onRerunQueue={() => {
+            const { programs: lastProgs, single: wasSingle } =
+              lastQueueProgramsRef.current;
+            startQueueRunner(lastProgs, wasSingle);
+          }}
           onGoToBuild={() => {
-            setInstallModal((prev) => ({ ...prev, open: false }));
+            if (runnerTimerRef.current) {
+              window.clearTimeout(runnerTimerRef.current);
+            }
+            setInstallModal((prev) => ({
+              ...prev,
+              open: false,
+              isRunning: false,
+              delayRemainingSec: null,
+            }));
             setActiveTab('build');
           }}
-          onClose={() => setInstallModal((prev) => ({ ...prev, open: false }))}
+          onClose={() => {
+            if (runnerTimerRef.current) {
+              window.clearTimeout(runnerTimerRef.current);
+            }
+            setInstallModal((prev) => ({
+              ...prev,
+              open: false,
+              isRunning: false,
+              delayRemainingSec: null,
+            }));
+          }}
         />
       )}
     </div>

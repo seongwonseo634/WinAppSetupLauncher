@@ -301,6 +301,43 @@ export function buildInstallQueue(
   });
 }
 
+export const DEFAULT_INSTALL_DELAY_SECONDS = 3;
+export const MIN_INSTALL_DELAY_SECONDS = 0;
+export const MAX_INSTALL_DELAY_SECONDS = 60;
+
+export function clampInstallDelaySeconds(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(
+    MAX_INSTALL_DELAY_SECONDS,
+    Math.max(MIN_INSTALL_DELAY_SECONDS, Math.round(value))
+  );
+}
+
+export function shouldWaitBetweenInstalls(
+  queueLength: number,
+  currentIndex: number,
+  delaySeconds: number
+): boolean {
+  return (
+    queueLength > 1 &&
+    currentIndex >= 0 &&
+    currentIndex < queueLength - 1 &&
+    clampInstallDelaySeconds(delaySeconds) > 0
+  );
+}
+
+export function buildOpenSystemPropertiesBatch(): string {
+  return (
+    [
+      '@echo off',
+      'chcp 65001 >nul',
+      'echo Opening Windows System Properties (System Protection)...',
+      'start "" "%SystemRoot%\\System32\\SystemPropertiesProtection.exe"',
+      'if errorlevel 1 start "" control.exe sysdm.cpl,,4',
+    ].join('\r\n') + '\r\n'
+  );
+}
+
 export interface AddCategoryInput {
   order?: number;
   emoji?: string;

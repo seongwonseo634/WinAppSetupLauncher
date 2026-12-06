@@ -1,6 +1,17 @@
-import { ArrowRight, CheckCircle2, FileArchive, Play } from 'lucide-react';
+import { useState } from 'react';
+import {
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Download,
+  FileArchive,
+  Play,
+  ShieldCheck,
+  SlidersHorizontal,
+} from 'lucide-react';
 import type { Language } from '../types/launcher';
 import { UI_COPY } from '../data/i18n';
+import { buildOpenSystemPropertiesBatch } from '../utils/launcherLogic';
 
 interface HelpGuideViewProps {
   lang: Language;
@@ -22,6 +33,29 @@ export function HelpGuideView({
   onGoToBuild,
 }: HelpGuideViewProps) {
   const t = UI_COPY[lang];
+  const [sysPropStatus, setSysPropStatus] = useState<'idle' | 'triggered'>('idle');
+
+  const handleOpenSystemProperties = async () => {
+    try {
+      await navigator.clipboard?.writeText('SystemPropertiesProtection.exe');
+    } catch {
+      // ignore clipboard restrictions
+    }
+    setSysPropStatus('triggered');
+  };
+
+  const handleDownloadSystemPropScript = () => {
+    const content = buildOpenSystemPropertiesBatch();
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'Open_System_Properties.bat';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="space-y-6">
@@ -57,6 +91,91 @@ export function HelpGuideView({
           </button>
         </div>
       </div>
+
+      {/* System Preparation — Restore Point Recommendation & System Properties Launcher */}
+      <section
+        aria-labelledby="system-prep-heading"
+        className="emboss-panel zone-tint-emerald zone-accent-emerald rounded-xl p-5 pt-5.5 sm:p-6"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-start gap-4">
+          <div className="emboss-btn w-12 h-12 rounded-xl flex items-center justify-center shrink-0 text-emerald-600 dark:text-emerald-400">
+            <ShieldCheck className="w-6 h-6" aria-hidden="true" />
+          </div>
+
+          <div className="flex-1 min-w-0 space-y-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="text-xs font-mono font-bold text-emerald-700 dark:text-emerald-300">
+                {t.helpSysPrepBadge}
+              </span>
+              <span aria-hidden="true" className="text-xs text-slate-400">
+                ·
+              </span>
+              <h2
+                id="system-prep-heading"
+                className="text-lg font-bold text-slate-900 dark:text-slate-50"
+              >
+                {t.helpSysPrepTitle}
+              </h2>
+            </div>
+
+            <p className="text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
+              {t.helpSysPrepDesc}
+            </p>
+
+            <ul className="space-y-1.5 pt-0.5">
+              {t.helpSysPrepSteps.map((stepText) => (
+                <li
+                  key={stepText}
+                  className="flex items-start gap-2 text-sm text-slate-700 dark:text-slate-300"
+                >
+                  <CheckCircle2
+                    className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                  <span>{stepText}</span>
+                </li>
+              ))}
+            </ul>
+
+            <div className="pt-1 flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                data-testid="open-system-properties-btn"
+                onClick={handleOpenSystemProperties}
+                className="emboss-btn-emerald inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg whitespace-nowrap"
+              >
+                <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
+                <span>{t.helpSysPrepOpenBtn}</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="download-system-properties-bat-btn"
+                onClick={handleDownloadSystemPropScript}
+                className="emboss-btn inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg text-slate-800 dark:text-slate-100 whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{t.helpSysPrepDownloadBatBtn}</span>
+              </button>
+
+              <code className="emboss-well px-3 py-1.5 rounded-lg text-xs font-mono text-slate-800 dark:text-slate-200">
+                {t.helpSysPrepCommandHint}
+              </code>
+            </div>
+
+            {sysPropStatus === 'triggered' && (
+              <div
+                role="status"
+                data-testid="system-properties-feedback"
+                className="emboss-well rounded-lg px-3.5 py-2.5 flex items-start gap-2 text-xs leading-relaxed text-emerald-800 dark:text-emerald-300"
+              >
+                <Check className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{t.helpSysPrepCmdCopied}</span>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
 
       {/* Step-by-Step Embossed Cards */}
       <div className="space-y-4">

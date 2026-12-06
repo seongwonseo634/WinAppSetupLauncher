@@ -124,6 +124,20 @@ export const UI_COPY: Record<
     dragDropHint: string;
     dragMovedToCategory: string;
     dragReorderedNotice: string;
+    installDelayLabel: string;
+    installDelayDesc: string;
+    installDelayUnit: string;
+    installDelayWaiting: string;
+    installDelaySingleNote: string;
+    installRerunBtn: string;
+    helpSysPrepBadge: string;
+    helpSysPrepTitle: string;
+    helpSysPrepDesc: string;
+    helpSysPrepSteps: string[];
+    helpSysPrepOpenBtn: string;
+    helpSysPrepDownloadBatBtn: string;
+    helpSysPrepCmdCopied: string;
+    helpSysPrepCommandHint: string;
   }
 > = {
   ko: {
@@ -328,6 +342,28 @@ export const UI_COPY: Record<
     dragDropHint: '드래그하여 순서·카테고리 이동',
     dragMovedToCategory: '카테고리로 이동했습니다.',
     dragReorderedNotice: '프로그램 순서가 변경되었습니다.',
+    installDelayLabel: '설치 지연 (초)',
+    installDelayDesc:
+      '여러 프로그램을 연속 설치할 때 각 설치 사이의 정리·대기 시간을 확보하여 설치기 잠금 및 경쟁 조건을 방지합니다.',
+    installDelayUnit: '초',
+    installDelayWaiting: '다음 설치 전 정리·대기 중',
+    installDelaySingleNote:
+      '2개 이상 일괄 설치 대기열을 실행할 때 항목 사이에 지연 시간이 적용됩니다.',
+    installRerunBtn: '대기열 다시 실행',
+    helpSysPrepBadge: '시스템 준비',
+    helpSysPrepTitle: '대규모 일괄 설치 전 Windows 시스템 복원 지점 생성',
+    helpSysPrepDesc:
+      '여러 드라이버와 대용량 소프트웨어를 일괄 설치하기 전에는 시스템 설정 변경이나 드라이버 충돌에 대비해 Windows 시스템 복원 지점을 먼저 생성해 두는 것을 권장합니다.',
+    helpSysPrepSteps: [
+      '아래 [Windows 시스템 속성 열기] 버튼(또는 Win + R → SystemPropertiesProtection.exe)을 통해 시스템 보호 탭을 엽니다.',
+      '시스템 드라이브(보통 로컬 디스크 C:)의 보호 설정이 [사용]인지 확인한 뒤 [만들기...] 버튼을 누릅니다.',
+      '예: "WinAppSetup 일괄 설치 전" 같은 설명을 입력하고 복원 지점을 생성한 뒤 일괄 설치를 시작하세요.',
+    ],
+    helpSysPrepOpenBtn: 'Windows 시스템 속성 열기',
+    helpSysPrepDownloadBatBtn: '실행 파일 (.bat) 받기',
+    helpSysPrepCmdCopied:
+      'SystemPropertiesProtection.exe 명령어가 복사되었습니다. Win + R 실행 창에 붙여넣거나 오른쪽 .bat 파일을 실행하면 Windows 시스템 속성(시스템 보호) 창이 바로 열립니다.',
+    helpSysPrepCommandHint: 'Win + R  →  SystemPropertiesProtection.exe (또는 sysdm.cpl)',
   },
   en: {
     appTitle: 'WinAppSetup',
@@ -531,5 +567,27 @@ export const UI_COPY: Record<
     dragDropHint: 'Drag rows to reorder or move categories',
     dragMovedToCategory: 'Moved to category:',
     dragReorderedNotice: 'Program order updated.',
+    installDelayLabel: 'Install Delay (sec)',
+    installDelayDesc:
+      'Adds a cleanup cooldown between queued installers so Windows Installer locks and background services settle without race conditions.',
+    installDelayUnit: 's',
+    installDelayWaiting: 'Cleanup wait before next install',
+    installDelaySingleNote:
+      'Applies between consecutive items whenever 2 or more apps are queued.',
+    installRerunBtn: 'Re-run Queue',
+    helpSysPrepBadge: 'SYSTEM PREPARATION',
+    helpSysPrepTitle: 'Create a Windows System Restore Point Before Batch Installs',
+    helpSysPrepDesc:
+      'Before running a large batch installation of hardware drivers, office suites, and system utilities, create a Windows System Restore Point so you can roll back cleanly if any conflict occurs.',
+    helpSysPrepSteps: [
+      'Click [Open Windows System Properties] below (or press Win + R and run SystemPropertiesProtection.exe) to jump straight to the System Protection tab.',
+      'Ensure Protection is enabled for your system drive (usually Local Disk C:), then click [Create...].',
+      'Enter a label such as "Before WinAppSetup Batch", wait for confirmation, and then begin your batch install.',
+    ],
+    helpSysPrepOpenBtn: 'Open Windows System Properties',
+    helpSysPrepDownloadBatBtn: 'Download Script (.bat)',
+    helpSysPrepCmdCopied:
+      'Copied SystemPropertiesProtection.exe to clipboard. Press Win + R and paste, or run the downloaded .bat helper to open Windows System Properties directly.',
+    helpSysPrepCommandHint: 'Win + R  →  SystemPropertiesProtection.exe (or sysdm.cpl)',
   },
 };

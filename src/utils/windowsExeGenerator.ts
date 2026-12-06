@@ -179,6 +179,7 @@ namespace WinAppSetupLauncher
         public string rootFolder { get; set; }
         public string defaultTheme { get; set; }
         public string defaultLanguage { get; set; }
+        public int installDelaySeconds { get; set; }
         public List<CategoryDef> categories { get; set; }
         public List<ProgramDef> programs { get; set; }
     }
@@ -1060,8 +1061,11 @@ ${emojiInitLines}
         private Panel FooterPanel;
         private CheckBox SilentCheck;
         private ProgressBar InstallBar;
+        private Label DelayLabel;
+        private NumericUpDown DelayUpDown;
         private Label StatusLabel;
         private EmbossedButton FooterInstallBtn;
+        private int InstallDelaySeconds = 3;
 
         private int HoveredRowIndex = -1;
         private int HoveredColIndex = -1;
@@ -1126,6 +1130,8 @@ ${emojiInitLines}
                             IsDark = data.defaultTheme == "dark";
                         if (!string.IsNullOrWhiteSpace(data.defaultLanguage))
                             IsKorean = data.defaultLanguage == "ko";
+                        if (data.installDelaySeconds >= 0 && data.installDelaySeconds <= 60)
+                            InstallDelaySeconds = data.installDelaySeconds;
                         BaseInstallerDir = DetectBestInitialRoot(data.rootFolder);
                         return;
                     }
@@ -1148,6 +1154,7 @@ ${progInitLines}
                     rootFolder = BaseInstallerDir,
                     defaultTheme = IsDark ? "dark" : "light",
                     defaultLanguage = IsKorean ? "ko" : "en",
+                    installDelaySeconds = InstallDelaySeconds,
                     categories = Categories,
                     programs = Programs
                 };
@@ -1309,8 +1316,25 @@ ${progInitLines}
                     e.Graphics.DrawLine(topBorderPen, 0, 0, FooterPanel.ClientRectangle.Width, 0);
                 }
             };
-            InstallBar = new ProgressBar { Left = 18, Top = 18, Width = 320, Height = 20 };
-            StatusLabel = new Label { Left = 352, Top = 19, Width = 620, Height = 20 };
+            InstallBar = new ProgressBar { Left = 18, Top = 18, Width = 240, Height = 20 };
+            DelayLabel = new Label { Left = 272, Top = 19, Width = 96, Height = 20, Font = new Font("Malgun Gothic", 8.5f, FontStyle.Bold) };
+            DelayUpDown = new NumericUpDown
+            {
+                Left = 370,
+                Top = 16,
+                Width = 54,
+                Height = 24,
+                Minimum = 0,
+                Maximum = 60,
+                Value = Math.Max(0, Math.Min(60, InstallDelaySeconds)),
+                Font = new Font("Consolas", 9f, FontStyle.Bold)
+            };
+            DelayUpDown.ValueChanged += (s, e) =>
+            {
+                InstallDelaySeconds = (int)DelayUpDown.Value;
+                SaveCatalog();
+            };
+            StatusLabel = new Label { Left = 436, Top = 19, Width = 580, Height = 20 };
             FooterInstallBtn = new EmbossedButton
             {
                 Width = 214,
@@ -1322,7 +1346,7 @@ ${progInitLines}
                 Radius = 9
             };
             FooterInstallBtn.Click += async (s, e) => await RunSelectedInstallersAsync();
-            FooterPanel.Controls.AddRange(new Control[] { InstallBar, StatusLabel, FooterInstallBtn });
+            FooterPanel.Controls.AddRange(new Control[] { InstallBar, DelayLabel, DelayUpDown, StatusLabel, FooterInstallBtn });
 
             // Main Workspace
             MainHostPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16) };
@@ -1954,6 +1978,10 @@ ${progInitLines}
             PathLabel.ForeColor = Palette.FgSecondary;
             SilentCheck.BackColor = Palette.Surface;
             SilentCheck.ForeColor = Palette.FgPrimary;
+            DelayLabel.BackColor = Palette.Header;
+            DelayLabel.ForeColor = Palette.FgSecondary;
+            DelayUpDown.BackColor = Palette.InputBg;
+            DelayUpDown.ForeColor = Palette.FgPrimary;
             StatusLabel.BackColor = Palette.Header;
             StatusLabel.ForeColor = Palette.AccentBlue;
 
@@ -2050,6 +2078,7 @@ ${progInitLines}
             SidebarTitleLabel.Text = IsKorean ? "서브폴더 분류" : "Subfolders";
             SelectAllBtn.Text = IsKorean ? "현재 목록 전체 선택" : "Select All Visible";
             SilentCheck.Text = IsKorean ? "무인(자동) 설치 인자 적용" : "Use silent install flags";
+            DelayLabel.Text = IsKorean ? "설치 지연 (초)" : "Delay (sec)";
 
             UpdateSelectionCounts();
             Invalidate(true);
@@ -2255,6 +2284,61 @@ ${progInitLines}
             banner.Controls.AddRange(new Control[] { hTitle, hSub, backBtn });
             HelpScrollHost.Controls.Add(banner);
             y += banner.Height + 14;
+
+            // System Preparation Card (Restore Point + Open System Properties Dialog)
+            var sysPrepCard = new EmbossedPanel { Left = 0, Top = y, Width = cardW, Height = 148, Palette = Palette, ZoneColor = Palette.TintEmerald, AccentStart = Palette.AccentEmerald, AccentEnd = Palette.AccentBlue, Radius = 12 };
+            var sysPrepIconTile = new EmbossedPanel { Left = 18, Top = 20, Width = 46, Height = 46, Palette = Palette, ZoneColor = Palette.Surface, Radius = 10, IconEmoji = "\\u2699\\ufe0f", IconSize = 26 };
+            var sysPrepTitle = new Label
+            {
+                Left = 78,
+                Top = 18,
+                Width = cardW - 102,
+                Height = 24,
+                BackColor = Palette.TintEmerald,
+                ForeColor = Palette.FgPrimary,
+                Font = new Font("Malgun Gothic", 10.5f, FontStyle.Bold),
+                Text = IsKorean ? "시스템 준비 · 대규모 일괄 설치 전 Windows 복원 지점 생성 권장" : "System Preparation · Create a Windows Restore Point Before Batch Installs"
+            };
+            var sysPrepDesc = new Label
+            {
+                Left = 78,
+                Top = 46,
+                Width = cardW - 102,
+                Height = 36,
+                BackColor = Palette.TintEmerald,
+                ForeColor = Palette.FgSecondary,
+                Text = IsKorean
+                    ? "드라이버와 대용량 프로그램을 일괄 설치하기 전에는 예기치 않은 시스템 변경에 대비해 Windows 시스템 속성 → [시스템 보호]에서 복원 지점을 먼저 생성해 두세요."
+                    : "Before running a large batch install of drivers and suites, open Windows System Properties -> System Protection and create a restore point so you can roll back cleanly if needed."
+            };
+            var openSysPropBtn = new EmbossedButton
+            {
+                Left = 78,
+                Top = 92,
+                Width = 248,
+                Height = 36,
+                Palette = Palette,
+                Variant = 4,
+                Font = BoldUiFont,
+                Text = IsKorean ? "Windows 시스템 속성 열기 (sysdm.cpl)" : "Open Windows System Properties"
+            };
+            openSysPropBtn.Click += (s, e) => OpenSystemPropertiesDialog();
+            var sysPrepHintWell = new EmbossedPanel { Left = 338, Top = 96, Width = Math.Max(180, cardW - 362), Height = 28, Palette = Palette, ZoneColor = Palette.Well, IsWell = true, Radius = 6 };
+            var sysPrepHintLbl = new Label
+            {
+                Left = 10,
+                Top = 5,
+                Width = Math.Max(160, sysPrepHintWell.Width - 20),
+                Height = 18,
+                BackColor = Palette.Well,
+                ForeColor = Palette.AccentEmerald,
+                Font = new Font("Consolas", 8.5f),
+                Text = "Win + R  ->  SystemPropertiesProtection.exe / sysdm.cpl"
+            };
+            sysPrepHintWell.Controls.Add(sysPrepHintLbl);
+            sysPrepCard.Controls.AddRange(new Control[] { sysPrepIconTile, sysPrepTitle, sysPrepDesc, openSysPropBtn, sysPrepHintWell });
+            HelpScrollHost.Controls.Add(sysPrepCard);
+            y += sysPrepCard.Height + 14;
 
             // 5 Step Cards with Zone Tints & Top Accent Bars
             string[][] stepsKo = new string[][]
@@ -2842,6 +2926,30 @@ ${progInitLines}
             }
         }
 
+        private void OpenSystemPropertiesDialog()
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("SystemPropertiesProtection.exe") { UseShellExecute = true });
+            }
+            catch
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo("control.exe", "sysdm.cpl,,4") { UseShellExecute = true });
+                }
+                catch (Exception sysPropEx)
+                {
+                    MessageBox.Show(
+                        (IsKorean ? "Windows 시스템 속성 창을 열 수 없습니다:\\n" : "Could not open Windows System Properties:\\n") + sysPropEx.Message,
+                        "WinAppSetup",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning
+                    );
+                }
+            }
+        }
+
         private async Task RunSelectedInstallersAsync()
         {
             var targets = Programs.Where(p => p.Checked).ToList();
@@ -2852,13 +2960,15 @@ ${progInitLines}
             }
             HeaderInstallBtn.Enabled = false;
             FooterInstallBtn.Enabled = false;
+            DelayUpDown.Enabled = false;
             InstallBar.Maximum = targets.Count;
             InstallBar.Value = 0;
             int installedCount = 0;
             var missingNames = new List<string>();
 
-            foreach (var p in targets)
+            for (int runIdx = 0; runIdx < targets.Count; runIdx++)
             {
+                var p = targets[runIdx];
                 string fullPath = TryResolveExistingExePath(p);
                 string dispName = IsKorean ? p.NameKo : p.NameEn;
                 StatusLabel.Text = (IsKorean ? "설치 중: " : "Installing: ") + dispName;
@@ -2885,6 +2995,17 @@ ${progInitLines}
                     missingNames.Add(dispName);
                 }
                 InstallBar.Value += 1;
+
+                if (runIdx < targets.Count - 1 && InstallDelaySeconds > 0)
+                {
+                    for (int waitRem = InstallDelaySeconds; waitRem > 0; waitRem--)
+                    {
+                        StatusLabel.Text = IsKorean
+                            ? string.Format("다음 설치 전 정리 대기 중... ({0}초)", waitRem)
+                            : string.Format("Cleanup wait before next install... ({0}s)", waitRem);
+                        await Task.Run(() => System.Threading.Thread.Sleep(1000));
+                    }
+                }
             }
 
             if (missingNames.Count == 0)
@@ -2901,6 +3022,7 @@ ${progInitLines}
             }
             HeaderInstallBtn.Enabled = true;
             FooterInstallBtn.Enabled = true;
+            DelayUpDown.Enabled = true;
             MessageBox.Show(StatusLabel.Text, "WinAppSetup", MessageBoxButtons.OK, missingNames.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
         }
 

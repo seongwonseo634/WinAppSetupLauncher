@@ -5,6 +5,8 @@ import {
   addCategory,
   addProgram,
   buildInstallQueue,
+  buildOpenSystemPropertiesBatch,
+  clampInstallDelaySeconds,
   deleteCategoryAndPrograms,
   deriveScannedProgramName,
   extractProgramHints,
@@ -20,6 +22,7 @@ import {
   reorderProgramRelative,
   scoreExecutableCandidate,
   setProgramsSelectionByIds,
+  shouldWaitBetweenInstalls,
   toggleProgramSelection,
 } from './launcherLogic';
 import { EMOJI_PNG_BASE64 } from '../data/emojiSprites';
@@ -272,6 +275,25 @@ test('moveProgramToCategory moves programs to populated or empty categories and 
   assert.equal(filterPrograms(movedToEmpty, emptyCat.id, '').map((p) => p.id)[0], 'prog-7z');
 });
 
+test('install delay helpers clamp bounds and determine inter-install wait cleanly', () => {
+  assert.equal(clampInstallDelaySeconds(-5), 0);
+  assert.equal(clampInstallDelaySeconds(NaN), 0);
+  assert.equal(clampInstallDelaySeconds(3.6), 4);
+  assert.equal(clampInstallDelaySeconds(120), 60);
+
+  // Multi-item queue waits after item 0 and 1, not after last item or when delay is 0
+  assert.equal(shouldWaitBetweenInstalls(3, 0, 5), true);
+  assert.equal(shouldWaitBetweenInstalls(3, 1, 5), true);
+  assert.equal(shouldWaitBetweenInstalls(3, 2, 5), false);
+  assert.equal(shouldWaitBetweenInstalls(3, 0, 0), false);
+  assert.equal(shouldWaitBetweenInstalls(1, 0, 5), false);
+
+  const sysPropBat = buildOpenSystemPropertiesBatch();
+  assert.ok(sysPropBat.includes('SystemPropertiesProtection.exe'));
+  assert.ok(sysPropBat.includes('sysdm.cpl'));
+  assert.equal(/(^|[^\r])\n/.test(sysPropBat), false);
+});
+
 test('Windows .EXE generator and ZIP archive builder produce valid outputs', () => {
   const json = generateLauncherConfigJson(DEFAULT_LAUNCHER_CONFIG, 'dark', 'ko');
   const parsed = JSON.parse(json);
@@ -322,6 +344,11 @@ test('Windows .EXE generator and ZIP archive builder produce valid outputs', () 
   assert.ok(cs.includes('ReorderProgramRelative'));
   assert.ok(cs.includes('MoveProgramToCategory'));
   assert.ok(cs.includes('IsDropTarget'));
+  assert.ok(cs.includes('InstallDelaySeconds'));
+  assert.ok(cs.includes('DelayUpDown'));
+  assert.ok(cs.includes('OpenSystemPropertiesDialog'));
+  assert.ok(cs.includes('SystemPropertiesProtection.exe'));
+  assert.ok(cs.includes('sysdm.cpl'));
   assert.ok(cs.includes('\\ud83c\\udf10')); // globe emoji encoded cleanly for csc.exe
   for (const keyEmoji of ['🌐', '⚙️', '🗂️', '🔍', '❓', '☀️', '🌙', '💾', '📦']) {
     assert.ok(EMOJI_PNG_BASE64[keyEmoji] && EMOJI_PNG_BASE64[keyEmoji].startsWith('iVBOR'));
