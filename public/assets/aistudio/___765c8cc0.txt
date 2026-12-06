@@ -1,0 +1,56 @@
+2026-12-06T10:30:43.518353Z	Cloning repository...
+2026-12-06T10:30:44.941214Z	From https://github.com/seongwonseo634/WinAppSetupLauncher
+2026-12-06T10:30:44.941834Z	 * branch            42639378225bd3d0937294bf1cc0423b5411ce99 -> FETCH_HEAD
+2026-12-06T10:30:44.942041Z	
+2026-12-06T10:30:45.026262Z	HEAD is now at 4263937 feat: initialize WinSetup Launcher project
+2026-12-06T10:30:45.026933Z	
+2026-12-06T10:30:45.107691Z	
+2026-12-06T10:30:45.108292Z	Using v2 root directory strategy
+2026-12-06T10:30:45.129044Z	Success: Finished cloning repository files
+2026-12-06T10:30:47.871965Z	Checking for configuration in a Wrangler configuration file (BETA)
+2026-12-06T10:30:47.872725Z	
+2026-12-06T10:30:48.087519Z	No Wrangler configuration file found. Continuing.
+2026-12-06T10:30:48.324279Z	Detected the following tools from environment: npm@10.9.9, nodejs@22.23.4
+2026-12-06T10:30:48.32502Z	Installing project dependencies: npm install --progress=false
+2026-12-06T10:31:03.931533Z	npm error code ERESOLVE
+2026-12-06T10:31:03.931904Z	npm error ERESOLVE could not resolve
+2026-12-06T10:31:03.932038Z	npm error
+2026-12-06T10:31:03.932171Z	npm error While resolving: vite@8.4.1
+2026-12-06T10:31:03.932337Z	npm error Found: esbuild@0.25.12
+2026-12-06T10:31:03.932435Z	npm error node_modules/esbuild
+2026-12-06T10:31:03.932524Z	npm error   dev esbuild@"^0.25.0" from the root project
+2026-12-06T10:31:03.93261Z	npm error
+2026-12-06T10:31:03.932701Z	npm error Could not resolve dependency:
+2026-12-06T10:31:03.93279Z	npm error peerOptional esbuild@"^0.27.0 || ^0.28.0" from vite@8.4.1
+2026-12-06T10:31:03.932884Z	npm error node_modules/vite
+2026-12-06T10:31:03.933338Z	npm error   vite@"^8.3.0" from the root project
+2026-12-06T10:31:03.933733Z	npm error   peer vite@"^5.2.0 || ^6 || ^7 || ^8" from @tailwindcss/vite@4.3.5
+2026-12-06T10:31:03.933848Z	npm error   node_modules/@tailwindcss/vite
+2026-12-06T10:31:03.933945Z	npm error     @tailwindcss/vite@"^4.3.3" from the root project
+2026-12-06T10:31:03.934034Z	npm error   1 more (@vitejs/plugin-react)
+2026-12-06T10:31:03.934128Z	npm error
+2026-12-06T10:31:03.934215Z	npm error Conflicting peer dependency: esbuild@0.28.2
+2026-12-06T10:31:03.934346Z	npm error node_modules/esbuild
+2026-12-06T10:31:03.934493Z	npm error   peerOptional esbuild@"^0.27.0 || ^0.28.0" from vite@8.4.1
+2026-12-06T10:31:03.934835Z	npm error   node_modules/vite
+2026-12-06T10:31:03.935498Z	npm error     vite@"^8.3.0" from the root project
+2026-12-06T10:31:03.935664Z	npm error     peer vite@"^5.2.0 || ^6 || ^7 || ^8" from @tailwindcss/vite@4.3.5
+2026-12-06T10:31:03.935799Z	npm error     node_modules/@tailwindcss/vite
+2026-12-06T10:31:03.935905Z	npm error       @tailwindcss/vite@"^4.3.3" from the root project
+2026-12-06T10:31:03.935999Z	npm error     1 more (@vitejs/plugin-react)
+2026-12-06T10:31:03.936114Z	npm error
+2026-12-06T10:31:03.936243Z	npm error Fix the upstream dependency conflict, or retry
+2026-12-06T10:31:03.93714Z	npm error this command with --force or --legacy-peer-deps
+2026-12-06T10:31:03.937905Z	npm error to accept an incorrect (and potentially broken) dependency resolution.
+2026-12-06T10:31:03.938149Z	npm error
+2026-12-06T10:31:03.938449Z	npm error
+2026-12-06T10:31:03.938736Z	npm error For a full report see:
+2026-12-06T10:31:03.939031Z	npm error /opt/buildhome/.npm/_logs/2026-12-06T10_30_49_406Z-eresolve-report.txt
+2026-12-06T10:31:03.939182Z	npm error A complete log of this run can be found in: /opt/buildhome/.npm/_logs/2026-12-06T10_30_49_406Z-debug-0.log
+2026-12-06T10:31:04.053872Z	Error: Exit with error code: 1
+2026-12-06T10:31:04.054357Z	    at ChildProcess.<anonymous> (/snapshot/dist/run-build.js)
+2026-12-06T10:31:04.054619Z	    at Object.onceWrapper (node:events:652:26)
+2026-12-06T10:31:04.054816Z	    at ChildProcess.emit (node:events:537:28)
+2026-12-06T10:31:04.0551Z	    at ChildProcess._handle.onexit (node:internal/child_process:291:12)
+2026-12-06T10:31:04.063281Z	Failed: build command exited with code: 1
+2026-12-06T10:31:04.548109Z	Failed: error occurred while running build command
