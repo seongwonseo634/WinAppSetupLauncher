@@ -7,6 +7,7 @@ import {
   FolderPlus,
   FolderSearch,
   Globe,
+  GripVertical,
   Moon,
   Pencil,
   Play,
@@ -43,8 +44,10 @@ import {
   getSelectedPrograms,
   hydrateCatalogEmojis,
   mergeScannedEntries,
+  moveProgramToCategory,
   normalizeExeRelativePath,
   pickBestExecutableFromList,
+  reorderProgramRelative,
   setProgramsSelectionByIds,
   sortCategories,
   toggleProgramSelection,
@@ -139,7 +142,18 @@ export default function App() {
     isRunning: boolean;
   }>({ open: false, single: false, queue: [], isRunning: false });
 
+  const [draggedProgramId, setDraggedProgramId] = useState<string | null>(null);
+  const [dropRowTarget, setDropRowTarget] = useState<{
+    id: string;
+    position: 'before' | 'after';
+  } | null>(null);
+  const [dropCategoryTargetId, setDropCategoryTargetId] = useState<string | null>(
+    null
+  );
+  const [dndNotice, setDndNotice] = useState('');
+
   const runnerTimerRef = useRef<number | null>(null);
+  const dndNoticeTimerRef = useRef<number | null>(null);
 
   const t = UI_COPY[lang];
 
@@ -178,6 +192,9 @@ export default function App() {
     return () => {
       if (runnerTimerRef.current) {
         window.clearTimeout(runnerTimerRef.current);
+      }
+      if (dndNoticeTimerRef.current) {
+        window.clearTimeout(dndNoticeTimerRef.current);
       }
     };
   }, []);
@@ -429,6 +446,129 @@ export default function App() {
     setCompletedIds(new Set());
   };
 
+  const showDndToast = (message: string) => {
+    setDndNotice(message);
+    if (dndNoticeTimerRef.current) {
+      window.clearTimeout(dndNoticeTimerRef.current);
+    }
+    dndNoticeTimerRef.current = window.setTimeout(() => {
+      setDndNotice('');
+    }, 2800);
+  };
+
+  const resetDragState = () => {
+    setDraggedProgramId(null);
+    setDropRowTarget(null);
+    setDropCategoryTargetId(null);
+  };
+
+  const handleProgramDragStart = (
+    e: React.DragEvent<HTMLTableRowElement>,
+    progId: string
+  ) => {
+    e.dataTransfer.setData('text/plain', progId);
+    e.dataTransfer.effectAllowed = 'move';
+    setDraggedProgramId(progId);
+  };
+
+  const handleRowDragOver = (
+    e: React.DragEvent<HTMLTableRowElement>,
+    targetId: string
+  ) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (draggedProgramId === targetId) {
+      if (dropRowTarget) setDropRowTarget(null);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const pos: 'before' | 'after' =
+      e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+    if (
+      !dropRowTarget ||
+      dropRowTarget.id !== targetId ||
+      dropRowTarget.position !== pos
+    ) {
+      setDropRowTarget({ id: targetId, position: pos });
+    }
+    if (dropCategoryTargetId) {
+      setDropCategoryTargetId(null);
+    }
+  };
+
+  const handleRowDrop = (
+    e: React.DragEvent<HTMLTableRowElement>,
+    targetId: string
+  ) => {
+    e.preventDefault();
+    const srcId = draggedProgramId || e.dataTransfer.getData('text/plain');
+    if (!srcId || srcId === targetId) {
+      resetDragState();
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const pos: 'before' | 'after' =
+      e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+
+    const srcProg = config.programs.find((p) => p.id === srcId);
+    const targetProg = config.programs.find((p) => p.id === targetId);
+    setConfig((prev) => ({
+      ...prev,
+      programs: reorderProgramRelative(prev.programs, srcId, targetId, pos),
+    }));
+
+    if (srcProg && targetProg && srcProg.categoryId !== targetProg.categoryId) {
+      const targetCat = categoryMap.get(targetProg.categoryId);
+      const progLabel = lang === 'ko' ? srcProg.nameKo : srcProg.nameEn;
+      const catLabel = targetCat
+        ? getCategoryDisplayName(targetCat, lang)
+        : targetProg.categoryId;
+      showDndToast(`${progLabel} → ${catLabel} ${t.dragMovedToCategory}`);
+    } else if (srcProg) {
+      const progLabel = lang === 'ko' ? srcProg.nameKo : srcProg.nameEn;
+      showDndToast(`${progLabel}: ${t.dragReorderedNotice}`);
+    }
+    resetDragState();
+  };
+
+  const handleCategoryDragOver = (
+    e: React.DragEvent<HTMLDivElement>,
+    catId: string
+  ) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (dropCategoryTargetId !== catId) {
+      setDropCategoryTargetId(catId);
+    }
+    if (dropRowTarget) {
+      setDropRowTarget(null);
+    }
+  };
+
+  const handleCategoryDrop = (
+    e: React.DragEvent<HTMLDivElement>,
+    catId: string
+  ) => {
+    e.preventDefault();
+    const srcId = draggedProgramId || e.dataTransfer.getData('text/plain');
+    if (!srcId) {
+      resetDragState();
+      return;
+    }
+    const srcProg = config.programs.find((p) => p.id === srcId);
+    const targetCat = categoryMap.get(catId);
+    if (srcProg && srcProg.categoryId !== catId) {
+      setConfig((prev) => ({
+        ...prev,
+        programs: moveProgramToCategory(prev.programs, srcId, catId),
+      }));
+      const progLabel = lang === 'ko' ? srcProg.nameKo : srcProg.nameEn;
+      const catLabel = targetCat ? getCategoryDisplayName(targetCat, lang) : catId;
+      showDndToast(`${progLabel} → ${catLabel} ${t.dragMovedToCategory}`);
+    }
+    resetDragState();
+  };
+
   const visibleIds = visiblePrograms.map((p) => p.id);
   const allVisibleSelected =
     visiblePrograms.length > 0 && visiblePrograms.every((p) => p.checked);
@@ -666,13 +806,39 @@ export default function App() {
                   {categories.map((cat) => {
                     const isSelected = activeCategoryId === cat.id;
                     const count = categoryCounts.get(cat.id) ?? 0;
+                    const draggedProg = draggedProgramId
+                      ? config.programs.find((p) => p.id === draggedProgramId)
+                      : undefined;
+                    const isDropCatTarget =
+                      draggedProgramId !== null &&
+                      dropCategoryTargetId === cat.id &&
+                      draggedProg?.categoryId !== cat.id;
+
                     return (
-                      <div key={cat.id} className="group flex items-center gap-1.5">
+                      <div
+                        key={cat.id}
+                        data-drop-category-id={cat.id}
+                        data-drop-active={isDropCatTarget ? 'true' : 'false'}
+                        onDragOver={(e) => handleCategoryDragOver(e, cat.id)}
+                        onDragLeave={() => {
+                          if (dropCategoryTargetId === cat.id) {
+                            setDropCategoryTargetId(null);
+                          }
+                        }}
+                        onDrop={(e) => handleCategoryDrop(e, cat.id)}
+                        className={`group flex items-center gap-1.5 rounded-lg transition-all ${
+                          isDropCatTarget
+                            ? 'ring-2 ring-cyan-500 bg-sky-100/80 dark:bg-sky-900/50 scale-[1.02] p-0.5 -m-0.5'
+                            : ''
+                        }`}
+                      >
                         <button
                           type="button"
                           onClick={() => setActiveCategoryId(cat.id)}
                           className={`flex-1 min-w-0 flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm font-medium text-left ${
-                            isSelected
+                            isDropCatTarget
+                              ? 'emboss-btn border-cyan-500 text-cyan-800 dark:text-cyan-200 font-semibold'
+                              : isSelected
                               ? 'emboss-btn-primary font-semibold'
                               : 'emboss-btn text-slate-800 dark:text-slate-100'
                           }`}
@@ -682,7 +848,7 @@ export default function App() {
                           </span>
                           <span
                             className={`text-xs tabular-nums shrink-0 ${
-                              isSelected
+                              isSelected && !isDropCatTarget
                                 ? 'text-blue-100'
                                 : 'text-slate-500 dark:text-slate-400'
                             }`}
@@ -794,7 +960,7 @@ export default function App() {
                       <table className="w-full text-left border-collapse">
                         <thead>
                           <tr className="zone-table-head border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300">
-                            <th className="py-3 pl-4 pr-2 w-12">{t.colCheck}</th>
+                            <th className="py-3 pl-3 pr-2 w-16">{t.colCheck}</th>
                             <th className="py-3 px-3">{t.colProgram}</th>
                             <th className="py-3 px-3 hidden sm:table-cell">
                               {t.colFolder}
@@ -820,37 +986,72 @@ export default function App() {
                                 ? prog.descriptionKo
                                 : prog.descriptionEn;
                             const isDone = completedIds.has(prog.id);
+                            const isDragging = draggedProgramId === prog.id;
+                            const isDropBefore =
+                              dropRowTarget?.id === prog.id &&
+                              dropRowTarget.position === 'before';
+                            const isDropAfter =
+                              dropRowTarget?.id === prog.id &&
+                              dropRowTarget.position === 'after';
 
                             return (
                               <tr
                                 key={prog.id}
+                                data-program-id={prog.id}
+                                draggable
+                                onDragStart={(e) =>
+                                  handleProgramDragStart(e, prog.id)
+                                }
+                                onDragOver={(e) =>
+                                  handleRowDragOver(e, prog.id)
+                                }
+                                onDrop={(e) => handleRowDrop(e, prog.id)}
+                                onDragEnd={resetDragState}
                                 className={`group/row transition-colors ${
-                                  prog.checked
+                                  isDragging
+                                    ? 'opacity-45 bg-slate-200/70 dark:bg-slate-800/70'
+                                    : isDropBefore
+                                    ? 'bg-sky-100/80 dark:bg-sky-900/35 shadow-[inset_0_3px_0_0_#0284C7] dark:shadow-[inset_0_3px_0_0_#38BDF8]'
+                                    : isDropAfter
+                                    ? 'bg-sky-100/80 dark:bg-sky-900/35 shadow-[inset_0_-3px_0_0_#0284C7] dark:shadow-[inset_0_-3px_0_0_#38BDF8]'
+                                    : prog.checked
                                     ? 'bg-sky-50/85 hover:bg-sky-100/80 dark:bg-[#13223D] dark:hover:bg-[#192C4F]'
                                     : 'hover:bg-slate-100/85 dark:hover:bg-[#15223C]'
                                 }`}
                               >
-                                <td className="py-2.5 pl-4 pr-2 align-middle">
-                                  <label className="inline-flex items-center justify-center w-10 h-10 -ml-2 cursor-pointer rounded-lg hover:bg-sky-200/50 dark:hover:bg-slate-700/60 transition-colors">
-                                    <input
-                                      type="checkbox"
-                                      checked={prog.checked}
-                                      onChange={() =>
-                                        setConfig((prev) => ({
-                                          ...prev,
-                                          programs: toggleProgramSelection(
-                                            prev.programs,
-                                            prog.id
-                                          ),
-                                        }))
-                                      }
-                                      aria-label={`${t.colCheck} ${displayName}`}
-                                      className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-cyan-600 focus:ring-cyan-500 cursor-pointer"
-                                    />
-                                  </label>
+                                <td className="py-2.5 pl-2.5 pr-2 align-middle">
+                                  <div className="inline-flex items-center gap-0.5">
+                                    <span
+                                      title={t.dragHandleLabel}
+                                      aria-label={`${t.dragHandleLabel}: ${displayName}`}
+                                      className="inline-flex items-center justify-center w-6 h-8 rounded text-slate-400 hover:text-slate-700 dark:text-slate-500 dark:hover:text-slate-200 cursor-grab active:cursor-grabbing transition-colors"
+                                    >
+                                      <GripVertical
+                                        className="w-4 h-4"
+                                        aria-hidden="true"
+                                      />
+                                    </span>
+                                    <label className="inline-flex items-center justify-center w-8 h-8 cursor-pointer rounded-lg hover:bg-sky-200/50 dark:hover:bg-slate-700/60 transition-colors">
+                                      <input
+                                        type="checkbox"
+                                        checked={prog.checked}
+                                        onChange={() =>
+                                          setConfig((prev) => ({
+                                            ...prev,
+                                            programs: toggleProgramSelection(
+                                              prev.programs,
+                                              prog.id
+                                            ),
+                                          }))
+                                        }
+                                        aria-label={`${t.colCheck} ${displayName}`}
+                                        className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-cyan-600 focus:ring-cyan-500 cursor-pointer"
+                                      />
+                                    </label>
+                                  </div>
                                 </td>
 
-                                <td className="py-2.5 px-3 align-middle">
+                                <td className="py-2.5 px-3 align-middle cursor-grab active:cursor-grabbing">
                                   <div className="flex items-center gap-2.5">
                                     <span
                                       aria-hidden="true"
@@ -958,10 +1159,25 @@ export default function App() {
 
                     {/* Table Footer Summary Bar */}
                     <div className="zone-table-head px-4 py-3.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
-                      <div className="text-xs font-medium text-slate-600 dark:text-slate-300 tabular-nums">
-                        {visiblePrograms.length}{t.programsCountUnit} ·{' '}
-                        {t.selectedCountLabel}: {selectedPrograms.length}
-                        {t.programsCountUnit}
+                      <div className="flex flex-wrap items-center gap-3 text-xs font-medium text-slate-600 dark:text-slate-300 tabular-nums">
+                        <span>
+                          {visiblePrograms.length}{t.programsCountUnit} ·{' '}
+                          {t.selectedCountLabel}: {selectedPrograms.length}
+                          {t.programsCountUnit}
+                        </span>
+                        <span className="text-slate-400 dark:text-slate-500 hidden sm:inline">
+                          ·
+                        </span>
+                        <span
+                          role={dndNotice ? 'status' : undefined}
+                          className={
+                            dndNotice
+                              ? 'text-blue-700 dark:text-sky-300 font-semibold'
+                              : 'text-slate-500 dark:text-slate-400'
+                          }
+                        >
+                          {dndNotice || t.dragDropHint}
+                        </span>
                       </div>
 
                       <button

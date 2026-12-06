@@ -664,6 +664,7 @@ ${emojiInitLines}
         public int IconSize = 16;
         public bool AlignLeftText;
         public int Radius = 8;
+        public bool IsDropTarget;
         public DialogResult DialogResult { get; set; }
 
         private bool IsHovered;
@@ -863,10 +864,10 @@ ${emojiInitLines}
             }
             else if (Variant == 5)
             {
-                topCol = (IsHovered && Enabled) ? Palette.BtnHoverTop : Palette.Well;
-                botCol = (IsHovered && Enabled) ? Palette.BtnHoverBottom : Palette.BtnBottom;
-                borderCol = (IsHovered && Enabled) ? Palette.HoverBorder : Palette.BorderSoft;
-                if (IsHovered && Enabled) fgCol = Palette.AccentBlue;
+                topCol = IsDropTarget ? Palette.TintSky : ((IsHovered && Enabled) ? Palette.BtnHoverTop : Palette.Well);
+                botCol = IsDropTarget ? Palette.TintSky : ((IsHovered && Enabled) ? Palette.BtnHoverBottom : Palette.BtnBottom);
+                borderCol = IsDropTarget ? Palette.AccentBlue : ((IsHovered && Enabled) ? Palette.HoverBorder : Palette.BorderSoft);
+                if (IsDropTarget || (IsHovered && Enabled)) fgCol = Palette.AccentBlue;
             }
             else if (IsHovered && Enabled)
             {
@@ -904,7 +905,7 @@ ${emojiInitLines}
                     pevent.Graphics.FillPath(grad, path);
                 }
 
-                using (var borderPen = new Pen(borderCol, (IsHovered && Enabled) ? 1.25f : 1f))
+                using (var borderPen = new Pen(borderCol, (IsDropTarget || (IsHovered && Enabled)) ? 1.5f : 1f))
                 {
                     pevent.Graphics.DrawPath(borderPen, path);
                 }
@@ -1064,6 +1065,10 @@ ${emojiInitLines}
 
         private int HoveredRowIndex = -1;
         private int HoveredColIndex = -1;
+        private string DragSourceProgId = null;
+        private Point DragStartMousePos = Point.Empty;
+        private int DragTargetRowIndex = -1;
+        private bool DragInsertAfter = false;
         private readonly Dictionary<string, string> ResolvedPathCache = new Dictionary<string, string>(StringComparer.Ordinal);
         private static readonly string[] ValidExeExtensions = new string[] { ".exe", ".msi", ".bat", ".cmd" };
         private static readonly string[] GenericEntryNames = new string[] { "setup", "set-up", "install", "installer", "autorun", "autoplay", "launcher", "start", "run", "portable" };
@@ -1397,6 +1402,7 @@ ${progInitLines}
             ProgramGrid = new DataGridView
             {
                 Dock = DockStyle.Fill,
+                AllowDrop = true,
                 AllowUserToAddRows = false,
                 AllowUserToDeleteRows = false,
                 AllowUserToResizeRows = false,
@@ -1474,6 +1480,110 @@ ${progInitLines}
                     LaunchSingle(targetProg);
                 }
                 ProgramGrid.ClearSelection();
+            };
+            ProgramGrid.CellMouseDown += (s, e) =>
+            {
+                if (e.RowIndex >= 0 && e.Button == MouseButtons.Left && (e.ColumnIndex == 1 || e.ColumnIndex == 2))
+                {
+                    DragSourceProgId = ProgramGrid.Rows[e.RowIndex].Tag as string;
+                    DragStartMousePos = Control.MousePosition;
+                }
+                else
+                {
+                    DragSourceProgId = null;
+                }
+            };
+            ProgramGrid.MouseMove += (s, e) =>
+            {
+                if (!string.IsNullOrEmpty(DragSourceProgId) && (Control.MouseButtons & MouseButtons.Left) == MouseButtons.Left)
+                {
+                    Point curScreenPt = Control.MousePosition;
+                    if (Math.Abs(curScreenPt.X - DragStartMousePos.X) >= 6 || Math.Abs(curScreenPt.Y - DragStartMousePos.Y) >= 6)
+                    {
+                        string payloadId = DragSourceProgId;
+                        DragSourceProgId = null;
+                        ProgramGrid.DoDragDrop(payloadId, DragDropEffects.Move);
+                        DragTargetRowIndex = -1;
+                        DragInsertAfter = false;
+                        ProgramGrid.Invalidate();
+                    }
+                }
+            };
+            ProgramGrid.MouseUp += (s, e) =>
+            {
+                DragSourceProgId = null;
+            };
+            ProgramGrid.DragOver += (s, e) =>
+            {
+                if (!e.Data.GetDataPresent(typeof(string)))
+                {
+                    e.Effect = DragDropEffects.None;
+                    return;
+                }
+                string overId = e.Data.GetData(typeof(string)) as string;
+                if (string.IsNullOrEmpty(overId))
+                {
+                    e.Effect = DragDropEffects.None;
+                    return;
+                }
+                e.Effect = DragDropEffects.Move;
+                Point gridClientPt = ProgramGrid.PointToClient(new Point(e.X, e.Y));
+                DataGridView.HitTestInfo dndHit = ProgramGrid.HitTest(gridClientPt.X, gridClientPt.Y);
+                int nextTargetRow = dndHit.RowIndex;
+                bool nextAfter = false;
+                if (nextTargetRow >= 0 && nextTargetRow < ProgramGrid.Rows.Count)
+                {
+                    Rectangle rowDisplayRect = ProgramGrid.GetRowDisplayRectangle(nextTargetRow, false);
+                    nextAfter = gridClientPt.Y >= rowDisplayRect.Top + (rowDisplayRect.Height / 2);
+                }
+                if (nextTargetRow != DragTargetRowIndex || nextAfter != DragInsertAfter)
+                {
+                    DragTargetRowIndex = nextTargetRow;
+                    DragInsertAfter = nextAfter;
+                    ProgramGrid.Invalidate();
+                }
+            };
+            ProgramGrid.DragLeave += (s, e) =>
+            {
+                if (DragTargetRowIndex != -1)
+                {
+                    DragTargetRowIndex = -1;
+                    DragInsertAfter = false;
+                    ProgramGrid.Invalidate();
+                }
+            };
+            ProgramGrid.DragDrop += (s, e) =>
+            {
+                DragTargetRowIndex = -1;
+                DragInsertAfter = false;
+                if (!e.Data.GetDataPresent(typeof(string))) return;
+                string dropSrcId = e.Data.GetData(typeof(string)) as string;
+                Point dropClientPt = ProgramGrid.PointToClient(new Point(e.X, e.Y));
+                DataGridView.HitTestInfo dropHit = ProgramGrid.HitTest(dropClientPt.X, dropClientPt.Y);
+                if (string.IsNullOrEmpty(dropSrcId) || dropHit.RowIndex < 0 || dropHit.RowIndex >= ProgramGrid.Rows.Count)
+                {
+                    ProgramGrid.Invalidate();
+                    return;
+                }
+                string dropTgtId = ProgramGrid.Rows[dropHit.RowIndex].Tag as string;
+                Rectangle dropRowRect = ProgramGrid.GetRowDisplayRectangle(dropHit.RowIndex, false);
+                bool dropAfter = dropClientPt.Y >= dropRowRect.Top + (dropRowRect.Height / 2);
+                if (ReorderProgramRelative(dropSrcId, dropTgtId, dropAfter))
+                {
+                    SaveCatalog();
+                    RefreshCategories();
+                    RefreshGrid();
+                    if (StatusLabel != null)
+                    {
+                        StatusLabel.Text = IsKorean
+                            ? "프로그램 순서가 변경되었습니다."
+                            : "Program order updated.";
+                    }
+                }
+                else
+                {
+                    ProgramGrid.Invalidate();
+                }
             };
             GridOuterPanel.Controls.Add(ProgramGrid);
 
@@ -1812,6 +1922,15 @@ ${progInitLines}
                 string runText = IsKorean ? "\\u25b7 단독 실행" : "\\u25b7 Run";
                 TextRenderer.DrawText(e.Graphics, runText, BoldUiFont, btnRect, runFgCol, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             }
+
+            if (e.RowIndex >= 0 && e.RowIndex == DragTargetRowIndex)
+            {
+                int dropLineY = DragInsertAfter ? (e.CellBounds.Bottom - 2) : (e.CellBounds.Top + 1);
+                using (var dropLinePen = new Pen(Palette.AccentBlue, 3f))
+                {
+                    e.Graphics.DrawLine(dropLinePen, e.CellBounds.Left, dropLineY, e.CellBounds.Right, dropLineY);
+                }
+            }
         }
 
         private void ApplyThemeAndLanguage()
@@ -2013,6 +2132,44 @@ ${progInitLines}
                     ActiveCategoryId = catId;
                     RefreshCategories();
                     RefreshGrid();
+                };
+                btn.AllowDrop = true;
+                btn.DragEnter += (s, e) =>
+                {
+                    if (e.Data.GetDataPresent(typeof(string)))
+                    {
+                        e.Effect = DragDropEffects.Move;
+                        btn.IsDropTarget = true;
+                        btn.Invalidate();
+                    }
+                    else
+                    {
+                        e.Effect = DragDropEffects.None;
+                    }
+                };
+                btn.DragLeave += (s, e) =>
+                {
+                    btn.IsDropTarget = false;
+                    btn.Invalidate();
+                };
+                btn.DragDrop += (s, e) =>
+                {
+                    btn.IsDropTarget = false;
+                    btn.Invalidate();
+                    if (!e.Data.GetDataPresent(typeof(string))) return;
+                    string catDropSrcId = e.Data.GetData(typeof(string)) as string;
+                    if (MoveProgramToCategory(catDropSrcId, catId))
+                    {
+                        SaveCatalog();
+                        RefreshCategories();
+                        RefreshGrid();
+                        if (StatusLabel != null)
+                        {
+                            StatusLabel.Text = IsKorean
+                                ? string.Format("'{0}' 카테고리로 이동되었습니다.", catNameBtn)
+                                : string.Format("Moved to '{0}'.", catNameBtn);
+                        }
+                    }
                 };
                 SidebarScrollPanel.Controls.Add(btn);
                 CategoryButtons.Add(btn);
@@ -2919,6 +3076,57 @@ ${progInitLines}
             Programs.Add(new ProgramDef { Id = "prog-" + Guid.NewGuid().ToString("N").Substring(0, 6), CategoryId = targetCatId, Emoji = "\\u2699\\ufe0f", NameKo = title, NameEn = title, ExeName = normEntered, SilentArgs = "/S", Checked = true });
             SaveCatalog();
             RefreshGrid();
+        }
+
+        private bool ReorderProgramRelative(string draggedId, string targetId, bool insertAfter)
+        {
+            if (string.IsNullOrEmpty(draggedId) || string.IsNullOrEmpty(targetId) || draggedId == targetId) return false;
+            int srcIdx = Programs.FindIndex(p => p.Id == draggedId);
+            int tgtIdx = Programs.FindIndex(p => p.Id == targetId);
+            if (srcIdx < 0 || tgtIdx < 0) return false;
+
+            var movedItem = Programs[srcIdx];
+            movedItem.CategoryId = Programs[tgtIdx].CategoryId;
+
+            Programs.RemoveAt(srcIdx);
+            int nextTgtIdx = Programs.FindIndex(p => p.Id == targetId);
+            if (nextTgtIdx < 0)
+            {
+                Programs.Add(movedItem);
+            }
+            else
+            {
+                int destIdx = insertAfter ? nextTgtIdx + 1 : nextTgtIdx;
+                if (destIdx > Programs.Count) destIdx = Programs.Count;
+                Programs.Insert(destIdx, movedItem);
+            }
+            return true;
+        }
+
+        private bool MoveProgramToCategory(string draggedId, string targetCategoryId)
+        {
+            if (string.IsNullOrEmpty(draggedId) || string.IsNullOrEmpty(targetCategoryId)) return false;
+            int mvSrcIdx = Programs.FindIndex(p => p.Id == draggedId);
+            if (mvSrcIdx < 0) return false;
+            var mvProg = Programs[mvSrcIdx];
+            if (mvProg.CategoryId == targetCategoryId) return false;
+
+            mvProg.CategoryId = targetCategoryId;
+            Programs.RemoveAt(mvSrcIdx);
+            int lastCatIdx = -1;
+            for (int kCat = 0; kCat < Programs.Count; kCat++)
+            {
+                if (Programs[kCat].CategoryId == targetCategoryId) lastCatIdx = kCat;
+            }
+            if (lastCatIdx >= 0)
+            {
+                Programs.Insert(lastCatIdx + 1, mvProg);
+            }
+            else
+            {
+                Programs.Add(mvProg);
+            }
+            return true;
         }
 
         [STAThread]

@@ -120,6 +120,10 @@ export const UI_COPY: Record<
     helpFlagsColSwitch: string;
     helpFlagsColNote: string;
     helpFlagsRows: { tool: string; sw: string; note: string }[];
+    dragHandleLabel: string;
+    dragDropHint: string;
+    dragMovedToCategory: string;
+    dragReorderedNotice: string;
   }
 > = {
   ko: {
@@ -320,6 +324,10 @@ export const UI_COPY: Record<
       { tool: 'Windows Installer (.msi)', sw: '/qn /norestart', note: 'MSI 패키지형 드라이버 및 기업용 오피스' },
       { tool: 'Chrome / Edge / Whale', sw: '/silent /install', note: 'Google Chrome, Microsoft Edge, Naver Whale' },
     ],
+    dragHandleLabel: '드래그하여 순서 변경 또는 왼쪽 카테고리로 이동',
+    dragDropHint: '드래그하여 순서·카테고리 이동',
+    dragMovedToCategory: '카테고리로 이동했습니다.',
+    dragReorderedNotice: '프로그램 순서가 변경되었습니다.',
   },
   en: {
     appTitle: 'WinAppSetup',
@@ -519,5 +527,9 @@ export const UI_COPY: Record<
       { tool: 'Windows Installer (.msi)', sw: '/qn /norestart', note: 'MSI driver packages and enterprise suites' },
       { tool: 'Chrome / Edge / Whale', sw: '/silent /install', note: 'Google Chrome, Microsoft Edge, Naver Whale' },
     ],
+    dragHandleLabel: 'Drag to reorder or drop onto a subfolder',
+    dragDropHint: 'Drag rows to reorder or move categories',
+    dragMovedToCategory: 'Moved to category:',
+    dragReorderedNotice: 'Program order updated.',
   },
 };

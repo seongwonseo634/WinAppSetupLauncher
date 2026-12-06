@@ -400,6 +400,71 @@ export function deleteProgram(
   return programs.filter((p) => p.id !== programId);
 }
 
+export function reorderProgramRelative(
+  programs: ProgramItem[],
+  draggedId: string,
+  targetId: string,
+  position: 'before' | 'after' = 'before'
+): ProgramItem[] {
+  if (!draggedId || !targetId || draggedId === targetId) return programs;
+  const draggedIdx = programs.findIndex((p) => p.id === draggedId);
+  const targetOrigIdx = programs.findIndex((p) => p.id === targetId);
+  if (draggedIdx < 0 || targetOrigIdx < 0) return programs;
+
+  const draggedItem = programs[draggedIdx];
+  const targetItem = programs[targetOrigIdx];
+  const updatedItem: ProgramItem =
+    draggedItem.categoryId === targetItem.categoryId
+      ? draggedItem
+      : { ...draggedItem, categoryId: targetItem.categoryId };
+
+  const withoutDragged = programs.filter((p) => p.id !== draggedId);
+  const newTargetIdx = withoutDragged.findIndex((p) => p.id === targetId);
+  if (newTargetIdx < 0) return programs;
+
+  const insertIdx = position === 'after' ? newTargetIdx + 1 : newTargetIdx;
+  return [
+    ...withoutDragged.slice(0, insertIdx),
+    updatedItem,
+    ...withoutDragged.slice(insertIdx),
+  ];
+}
+
+export function moveProgramToCategory(
+  programs: ProgramItem[],
+  draggedId: string,
+  targetCategoryId: string
+): ProgramItem[] {
+  if (!draggedId || !targetCategoryId) return programs;
+  const draggedIdx = programs.findIndex((p) => p.id === draggedId);
+  if (draggedIdx < 0) return programs;
+
+  const draggedItem = programs[draggedIdx];
+  if (draggedItem.categoryId === targetCategoryId) return programs;
+
+  const updatedItem: ProgramItem = {
+    ...draggedItem,
+    categoryId: targetCategoryId,
+  };
+  const withoutDragged = programs.filter((p) => p.id !== draggedId);
+
+  let lastCatIdx = -1;
+  for (let i = 0; i < withoutDragged.length; i++) {
+    if (withoutDragged[i].categoryId === targetCategoryId) {
+      lastCatIdx = i;
+    }
+  }
+
+  if (lastCatIdx >= 0) {
+    return [
+      ...withoutDragged.slice(0, lastCatIdx + 1),
+      updatedItem,
+      ...withoutDragged.slice(lastCatIdx + 1),
+    ];
+  }
+  return [...withoutDragged, updatedItem];
+}
+
 export function mergeScannedEntries(
   categories: CategoryFolder[],
   programs: ProgramItem[],

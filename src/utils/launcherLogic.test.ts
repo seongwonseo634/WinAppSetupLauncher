@@ -14,8 +14,10 @@ import {
   getSelectedPrograms,
   hydrateCatalogEmojis,
   mergeScannedEntries,
+  moveProgramToCategory,
   normalizeExeRelativePath,
   pickBestExecutableFromList,
+  reorderProgramRelative,
   scoreExecutableCandidate,
   setProgramsSelectionByIds,
   toggleProgramSelection,
@@ -214,6 +216,62 @@ test('mergeScannedEntries handles direct files, links matching folder-packaged c
   assert.equal(faststone?.nameKo, 'FastStone Portable');
 });
 
+test('reorderProgramRelative reorders within a category and updates categoryId on cross-category row drop', () => {
+  const progs = DEFAULT_LAUNCHER_CONFIG.programs;
+  const browsersBefore = filterPrograms(progs, 'cat-browser', '').map((p) => p.id);
+  assert.deepEqual(browsersBefore, ['prog-chrome', 'prog-edge', 'prog-firefox', 'prog-whale']);
+
+  // Move firefox before chrome within cat-browser
+  const reorderedUp = reorderProgramRelative(progs, 'prog-firefox', 'prog-chrome', 'before');
+  assert.deepEqual(
+    filterPrograms(reorderedUp, 'cat-browser', '').map((p) => p.id),
+    ['prog-firefox', 'prog-chrome', 'prog-edge', 'prog-whale']
+  );
+
+  // Move chrome after edge within cat-browser
+  const reorderedDown = reorderProgramRelative(reorderedUp, 'prog-chrome', 'prog-edge', 'after');
+  assert.deepEqual(
+    filterPrograms(reorderedDown, 'cat-browser', '').map((p) => p.id),
+    ['prog-firefox', 'prog-edge', 'prog-chrome', 'prog-whale']
+  );
+
+  // Cross-category drop: drop whale after hancom (cat-office)
+  const crossMoved = reorderProgramRelative(reorderedDown, 'prog-whale', 'prog-hancom', 'after');
+  const movedWhale = crossMoved.find((p) => p.id === 'prog-whale');
+  assert.equal(movedWhale?.categoryId, 'cat-office');
+  assert.equal(filterPrograms(crossMoved, 'cat-browser', '').length, 3);
+  const officeIds = filterPrograms(crossMoved, 'cat-office', '').map((p) => p.id);
+  assert.equal(officeIds[officeIds.indexOf('prog-hancom') + 1], 'prog-whale');
+
+  // Self-drop or unknown ID leaves array unchanged
+  assert.equal(reorderProgramRelative(progs, 'prog-chrome', 'prog-chrome', 'before'), progs);
+  assert.equal(reorderProgramRelative(progs, 'non-existent', 'prog-chrome', 'before'), progs);
+});
+
+test('moveProgramToCategory moves programs to populated or empty categories and handles same-category no-op', () => {
+  const progs = DEFAULT_LAUNCHER_CONFIG.programs;
+  // Move prog-whale (cat-browser) to cat-office
+  const movedToOffice = moveProgramToCategory(progs, 'prog-whale', 'cat-office');
+  assert.equal(movedToOffice.find((p) => p.id === 'prog-whale')?.categoryId, 'cat-office');
+  assert.equal(filterPrograms(movedToOffice, 'cat-browser', '').length, 3);
+  const officeIds = filterPrograms(movedToOffice, 'cat-office', '').map((p) => p.id);
+  assert.equal(officeIds[officeIds.length - 1], 'prog-whale');
+
+  // Same-category move is a no-op
+  assert.equal(moveProgramToCategory(movedToOffice, 'prog-whale', 'cat-office'), movedToOffice);
+
+  // Move into an empty category places item cleanly at the end
+  const emptyCats = addCategory(DEFAULT_LAUNCHER_CONFIG.categories, {
+    emoji: '🧪',
+    folderName: '7. 테스트',
+    nameKo: '테스트',
+    nameEn: 'Test',
+  });
+  const emptyCat = emptyCats[emptyCats.length - 1];
+  const movedToEmpty = moveProgramToCategory(progs, 'prog-7z', emptyCat.id);
+  assert.equal(filterPrograms(movedToEmpty, emptyCat.id, '').map((p) => p.id)[0], 'prog-7z');
+});
+
 test('Windows .EXE generator and ZIP archive builder produce valid outputs', () => {
   const json = generateLauncherConfigJson(DEFAULT_LAUNCHER_CONFIG, 'dark', 'ko');
   const parsed = JSON.parse(json);
@@ -259,6 +317,11 @@ test('Windows .EXE generator and ZIP archive builder produce valid outputs', () 
   assert.ok(cs.includes('ScanDiskFolders'));
   assert.ok(cs.includes('DetectBestInitialRoot'));
   assert.ok(cs.includes('ResolvedPathCache'));
+  assert.ok(cs.includes('AllowDrop'));
+  assert.ok(cs.includes('DoDragDrop'));
+  assert.ok(cs.includes('ReorderProgramRelative'));
+  assert.ok(cs.includes('MoveProgramToCategory'));
+  assert.ok(cs.includes('IsDropTarget'));
   assert.ok(cs.includes('\\ud83c\\udf10')); // globe emoji encoded cleanly for csc.exe
   for (const keyEmoji of ['🌐', '⚙️', '🗂️', '🔍', '❓', '☀️', '🌙', '💾', '📦']) {
     assert.ok(EMOJI_PNG_BASE64[keyEmoji] && EMOJI_PNG_BASE64[keyEmoji].startsWith('iVBOR'));
