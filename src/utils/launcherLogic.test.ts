@@ -1,0 +1,335 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DEFAULT_LAUNCHER_CONFIG } from '../data/defaultCatalog';
+import {
+  addCategory,
+  addProgram,
+  buildInstallQueue,
+  deleteCategoryAndPrograms,
+  deriveScannedProgramName,
+  extractProgramHints,
+  filterPrograms,
+  getCategoryDisplayName,
+  getExeFullPath,
+  getSelectedPrograms,
+  hydrateCatalogEmojis,
+  mergeScannedEntries,
+  normalizeExeRelativePath,
+  pickBestExecutableFromList,
+  scoreExecutableCandidate,
+  setProgramsSelectionByIds,
+  toggleProgramSelection,
+} from './launcherLogic';
+import { EMOJI_PNG_BASE64 } from '../data/emojiSprites';
+import {
+  generateBuildExeBatch,
+  generateLauncherConfigJson,
+  generatePowerShellLauncher,
+  generateWinFormsCSharpCode,
+} from './windowsExeGenerator';
+import { buildZipArchive, crc32 } from './zipBuilder';
+
+test('default catalog includes all 6 categories and 23 requested programs with emojis', () => {
+  assert.equal(DEFAULT_LAUNCHER_CONFIG.categories.length, 6);
+  assert.equal(DEFAULT_LAUNCHER_CONFIG.programs.length, 23);
+  for (const cat of DEFAULT_LAUNCHER_CONFIG.categories) {
+    assert.ok(cat.emoji && cat.emoji.trim().length > 0);
+  }
+  for (const prog of DEFAULT_LAUNCHER_CONFIG.programs) {
+    assert.ok(prog.emoji && prog.emoji.trim().length > 0);
+  }
+});
+
+test('getCategoryDisplayName uses emoji instead of leading subfolder numbers while folderName preserves disk path', () => {
+  const browser = DEFAULT_LAUNCHER_CONFIG.categories.find((c) => c.id === 'cat-browser')!;
+  assert.equal(browser.folderName, '1. 브라우저');
+  assert.equal(getCategoryDisplayName(browser, 'ko'), '🌐 브라우저');
+  assert.equal(getCategoryDisplayName(browser, 'en'), '🌐 Browser');
+});
+
+test('hydrateCatalogEmojis backfills emojis onto legacy localStorage configs', () => {
+  const legacy = {
+    rootFolder: DEFAULT_LAUNCHER_CONFIG.rootFolder,
+    categories: DEFAULT_LAUNCHER_CONFIG.categories.map(({ emoji: _omit, ...rest }) => rest),
+    programs: DEFAULT_LAUNCHER_CONFIG.programs.map(({ emoji: _omit, ...rest }) => rest),
+  };
+  const hydrated = hydrateCatalogEmojis(legacy as typeof DEFAULT_LAUNCHER_CONFIG);
+  assert.equal(hydrated.categories[0].emoji, '🌐');
+  assert.equal(hydrated.programs[0].emoji, '🌐');
+});
+
+test('filterPrograms filters by category and search query', () => {
+  const browserOnly = filterPrograms(DEFAULT_LAUNCHER_CONFIG.programs, 'cat-browser', '');
+  assert.equal(browserOnly.length, 4);
+
+  const whaleSearch = filterPrograms(DEFAULT_LAUNCHER_CONFIG.programs, 'all', 'whale');
+  assert.equal(whaleSearch.length, 1);
+  assert.equal(whaleSearch[0].exeName, 'WhaleSetup.exe');
+
+  const koreanSearch = filterPrograms(DEFAULT_LAUNCHER_CONFIG.programs, 'all', '카카오톡');
+  assert.equal(koreanSearch.length, 1);
+  assert.equal(koreanSearch[0].exeName, 'KakaoTalk_Setup.exe');
+});
+
+test('selection toggling and batch selection work cleanly', () => {
+  const initialSelected = getSelectedPrograms(DEFAULT_LAUNCHER_CONFIG.programs);
+  assert.ok(initialSelected.length > 0);
+
+  const toggled = toggleProgramSelection(DEFAULT_LAUNCHER_CONFIG.programs, 'prog-chrome');
+  const chromeAfter = toggled.find((p) => p.id === 'prog-chrome');
+  assert.equal(chromeAfter?.checked, false);
+
+  const allOff = setProgramsSelectionByIds(
+    toggled,
+    toggled.map((p) => p.id),
+    false
+  );
+  assert.equal(getSelectedPrograms(allOff).length, 0);
+});
+
+test('adding and deleting categories and programs updates state and preserves custom emojis', () => {
+  const cats = addCategory(DEFAULT_LAUNCHER_CONFIG.categories, {
+    emoji: '💻',
+    folderName: '7. 개발도구',
+    nameKo: '개발도구',
+    nameEn: 'Developer Tools',
+  });
+  assert.equal(cats.length, 7);
+  const newCat = cats.find((c) => c.folderName === '7. 개발도구');
+  assert.ok(newCat);
+  assert.equal(newCat?.emoji, '💻');
+
+  const progs = addProgram(DEFAULT_LAUNCHER_CONFIG.programs, {
+    categoryId: newCat!.id,
+    emoji: '🚀',
+    nameKo: 'VS Code',
+    nameEn: 'VS Code',
+    exeName: 'VSCodeSetup.exe',
+    silentArgs: '/VERYSILENT',
+  });
+  assert.equal(progs.length, 24);
+  assert.equal(progs[progs.length - 1].emoji, '🚀');
+
+  const afterDelete = deleteCategoryAndPrograms(cats, progs, newCat!.id);
+  assert.equal(afterDelete.categories.length, 6);
+  assert.equal(afterDelete.programs.length, 23);
+});
+
+test('buildInstallQueue builds full Windows paths including folder-packaged subpaths and command lines', () => {
+  const chrome = DEFAULT_LAUNCHER_CONFIG.programs.find((p) => p.id === 'prog-chrome')!;
+  const cat = DEFAULT_LAUNCHER_CONFIG.categories.find((c) => c.id === chrome.categoryId)!;
+  assert.equal(
+    getExeFullPath('D:\\Installers\\', cat, chrome),
+    'D:\\Installers\\1. 브라우저\\ChromeSetup.exe'
+  );
+
+  const graphics = DEFAULT_LAUNCHER_CONFIG.categories.find((c) => c.id === 'cat-graphics')!;
+  const photoshopFolderProg = {
+    ...DEFAULT_LAUNCHER_CONFIG.programs.find((p) => p.id === 'prog-photoshop')!,
+    exeName: ' /포토샵/Set-up.exe ',
+  };
+  assert.equal(
+    getExeFullPath('D:\\Installers', graphics, photoshopFolderProg),
+    'D:\\Installers\\4. 그래픽\\포토샵\\Set-up.exe'
+  );
+
+  const queueSilent = buildInstallQueue(
+    'D:\\Installers',
+    DEFAULT_LAUNCHER_CONFIG.categories,
+    [chrome],
+    true
+  );
+  assert.equal(
+    queueSilent[0].commandLine,
+    '"D:\\Installers\\1. 브라우저\\ChromeSetup.exe" /silent /install'
+  );
+
+  const queueDirect = buildInstallQueue(
+    'D:\\Installers',
+    DEFAULT_LAUNCHER_CONFIG.categories,
+    [chrome],
+    false
+  );
+  assert.equal(
+    queueDirect[0].commandLine,
+    '"D:\\Installers\\1. 브라우저\\ChromeSetup.exe"'
+  );
+});
+
+test('portable & folder-packaged executable helpers normalize, score, and pick main launchers cleanly', () => {
+  assert.equal(normalizeExeRelativePath(' /포토샵/Adobe/Set-up.exe\\ '), '포토샵\\Adobe\\Set-up.exe');
+
+  const psHints = extractProgramHints(['포토샵 (Photoshop)', 'Photoshop_Setup.exe']);
+  assert.ok(psHints.includes('photoshop'));
+  assert.ok(psHints.includes('포토샵'));
+
+  const pickedPs = pickBestExecutableFromList(
+    ['unins000.exe', 'redist\\vcredist_x64.exe', 'packages\\helper.exe', 'Set-up.exe'],
+    psHints
+  );
+  assert.equal(pickedPs, 'Set-up.exe');
+
+  const pickedHancom = pickBestExecutableFromList(
+    ['Uninstall.exe', 'support\\CrashReport.exe', 'Install.exe', 'HOfficeViewer.msi'],
+    extractProgramHints(['한컴오피스'])
+  );
+  assert.equal(pickedHancom, 'Install.exe');
+
+  const pickedPortable = pickBestExecutableFromList(
+    ['uninst.exe', 'FSCapture.exe'],
+    extractProgramHints(['FastStone Capture Portable'])
+  );
+  assert.equal(pickedPortable, 'FSCapture.exe');
+  assert.ok(
+    scoreExecutableCandidate('Set-up.exe', psHints) >
+      scoreExecutableCandidate('redist\\vcredist_x64.exe', psHints)
+  );
+  assert.equal(deriveScannedProgramName('한컴오피스', 'Install.exe'), '한컴오피스');
+  assert.equal(deriveScannedProgramName(null, 'FSCapture_Portable.exe'), 'FSCapture_Portable');
+});
+
+test('mergeScannedEntries handles direct files, links matching folder-packaged catalog entries, and adds new nested folders', () => {
+  const merged = mergeScannedEntries(
+    DEFAULT_LAUNCHER_CONFIG.categories,
+    DEFAULT_LAUNCHER_CONFIG.programs,
+    [
+      { folderName: '1. 브라우저', fileName: 'ChromeSetup.exe' },
+      { folderName: '1. 브라우저', fileName: 'BraveSetup.exe' },
+      { folderName: '3. 오피스', fileName: '한컴오피스\\Install.exe', displayName: '한컴오피스' },
+      { folderName: '4. 그래픽', fileName: 'Photoshop\\Set-up.exe', displayName: 'Photoshop' },
+      { folderName: '6. 유틸리티', fileName: 'FastStone Portable\\FSCapture.exe', displayName: 'FastStone Portable' },
+      { folderName: '7. 보안', fileName: 'Bitdefender.exe' },
+    ]
+  );
+
+  assert.equal(merged.addedCount, 3);
+  assert.equal(merged.categories.length, 7);
+  assert.equal(merged.programs.length, 26);
+
+  const hancom = merged.programs.find((p) => p.id === 'prog-hancom');
+  assert.equal(hancom?.exeName, '한컴오피스\\Install.exe');
+  const photoshop = merged.programs.find((p) => p.id === 'prog-photoshop');
+  assert.equal(photoshop?.exeName, 'Photoshop\\Set-up.exe');
+  const faststone = merged.programs.find((p) => p.exeName === 'FastStone Portable\\FSCapture.exe');
+  assert.equal(faststone?.nameKo, 'FastStone Portable');
+});
+
+test('Windows .EXE generator and ZIP archive builder produce valid outputs', () => {
+  const json = generateLauncherConfigJson(DEFAULT_LAUNCHER_CONFIG, 'dark', 'ko');
+  const parsed = JSON.parse(json);
+  assert.equal(parsed.defaultTheme, 'dark');
+  assert.equal(parsed.categories.length, 6);
+
+  const cs = generateWinFormsCSharpCode(DEFAULT_LAUNCHER_CONFIG, 'light', 'en');
+  assert.ok(cs.includes('WinAppSetupLauncher'));
+  assert.ok(!cs.includes('WinSetup'));
+  assert.ok(cs.includes('ChromeSetup.exe'));
+  assert.ok(cs.includes('ColorEmojiStore'));
+  assert.ok(cs.includes('DrawEmoji'));
+  assert.ok(cs.includes('IconEmoji'));
+  assert.ok(cs.includes('LeadingEmoji'));
+  assert.ok(cs.includes('RawSprites'));
+  assert.ok(cs.includes('EmbossedPanel'));
+  assert.ok(cs.includes('EmbossedButton'));
+  assert.ok(cs.includes('ThemePalette'));
+  assert.ok(cs.includes('HelpViewPanel'));
+  assert.ok(cs.includes('NavHelpBtn'));
+  assert.ok(cs.includes('LayoutResponsiveControls'));
+  assert.ok(cs.includes('AccentStart'));
+  assert.ok(cs.includes('EmeraldTop'));
+  assert.ok(cs.includes('AccentViolet'));
+  assert.ok(cs.includes('AccentEmerald'));
+  assert.ok(cs.includes('CardShadow'));
+  assert.ok(cs.includes('BorderSoft'));
+  assert.ok(cs.includes('AmberBadgeBg'));
+  assert.ok(cs.includes('SearchPlaceholderLabel'));
+  assert.ok(cs.includes('EmbossedButton : Control, IButtonControl'));
+  assert.ok(cs.includes('WrapMode.TileFlipXY'));
+  assert.ok(cs.includes('CheckedHoverRow'));
+  assert.ok(cs.includes('HoverBorder'));
+  assert.ok(cs.includes('AdjustColor'));
+  assert.ok(cs.includes('OnControlAdded'));
+  assert.ok(cs.includes('CellMouseEnter'));
+  assert.ok(cs.includes('HoveredRowIndex'));
+  assert.ok(cs.includes('ExeHoverFont'));
+  assert.ok(cs.includes('TryResolveExistingExePath'));
+  assert.ok(cs.includes('PickBestExecutable'));
+  assert.ok(cs.includes('BuildInstallerStartInfo'));
+  assert.ok(cs.includes('msiexec.exe'));
+  assert.ok(cs.includes('ScanDiskFolders'));
+  assert.ok(cs.includes('DetectBestInitialRoot'));
+  assert.ok(cs.includes('ResolvedPathCache'));
+  assert.ok(cs.includes('\\ud83c\\udf10')); // globe emoji encoded cleanly for csc.exe
+  for (const keyEmoji of ['🌐', '⚙️', '🗂️', '🔍', '❓', '☀️', '🌙', '💾', '📦']) {
+    assert.ok(EMOJI_PNG_BASE64[keyEmoji] && EMOJI_PNG_BASE64[keyEmoji].startsWith('iVBOR'));
+  }
+  // Guard against C# 6+ syntax and earlier property-casing mistakes
+  assert.ok(!cs.includes('Microsoft.VisualBasic'));
+  assert.ok(!cs.includes('cat.id'));
+  assert.ok(!cs.includes('?.'));
+  assert.ok(!cs.includes('$"'));
+
+  const bat = generateBuildExeBatch(DEFAULT_LAUNCHER_CONFIG);
+  assert.ok(bat.includes('csc.exe'));
+  assert.ok(bat.includes('/codepage:65001'));
+  assert.ok(bat.includes('WinAppSetupLauncher.exe'));
+  assert.ok(!bat.includes('WinSetupLauncher'));
+  // Windows batch files with chcp 65001 must use CRLF and avoid bare LF or multiline carets
+  assert.equal(/(^|[^\r])\n/.test(bat), false);
+  assert.equal(bat.includes('^\r\n'), false);
+  assert.equal(bat.startsWith('\uFEFF'), false);
+
+  // Verify no C# CS0136 duplicate local variable names in nested scopes
+  const scopeStack: Set<string>[] = [new Set()];
+  for (const line of cs.split(/\r?\n/)) {
+    const opens = (line.match(/\{/g) || []).length;
+    const closes = (line.match(/\}/g) || []).length;
+    const decls = [
+      ...line.matchAll(
+        /\b(?:var|string|int|bool|float|Color|Rectangle|Point|EmbossedPanel|EmbossedButton|Label|Panel)\s+([A-Za-z_][A-Za-z0-9_]*)\s*[=;]/g
+      ),
+    ];
+    for (const m of decls) {
+      const varName = m[1];
+      for (let s = 0; s < scopeStack.length; s++) {
+        assert.equal(
+          scopeStack[s].has(varName),
+          false,
+          `CS0136 duplicate local "${varName}" in line: ${line.trim()}`
+        );
+      }
+      scopeStack[scopeStack.length - 1].add(varName);
+    }
+    for (let k = 0; k < opens; k++) scopeStack.push(new Set());
+    for (let k = 0; k < closes; k++) {
+      if (scopeStack.length > 1) scopeStack.pop();
+    }
+  }
+
+  const ps1 = generatePowerShellLauncher(DEFAULT_LAUNCHER_CONFIG, 'dark', 'ko');
+  assert.ok(ps1.includes('WinAppSetupLauncher.ps1'));
+  assert.ok(ps1.includes('WinAppSetup Help'));
+  assert.ok(!ps1.includes('WinSetupLauncher'));
+  assert.ok(ps1.includes('$BtnHelp'));
+  assert.ok(ps1.includes('MouseOverBackColor'));
+  assert.ok(ps1.includes('[$catEm $catName] $progEm $progName'));
+  assert.ok(ps1.includes('Resolve-WinAppExe'));
+  assert.ok(ps1.includes('Pick-BestExeInFolder'));
+  assert.ok(ps1.includes('msiexec.exe'));
+  assert.ok(ps1.includes('FromArgb(6, 10, 20)'));
+  assert.ok(ps1.includes('FromArgb(139, 92, 246)'));
+  assert.ok(ps1.includes('`n2.'));
+
+  const zip = buildZipArchive([
+    { name: 'launcher-config.json', content: json },
+    { name: 'Build_Launcher_EXE.bat', content: bat },
+    { name: 'WinAppSetupLauncher.cs', content: '\uFEFF' + cs },
+    { name: 'WinAppSetupLauncher.ps1', content: '\uFEFF' + ps1 },
+  ]);
+  // PK local file header magic: 0x50, 0x4B, 0x03, 0x04
+  assert.equal(zip[0], 0x50);
+  assert.equal(zip[1], 0x4b);
+  assert.equal(zip[2], 0x03);
+  assert.equal(zip[3], 0x04);
+  assert.equal(crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
+});

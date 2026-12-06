@@ -1,0 +1,512 @@
+import { DEFAULT_LAUNCHER_CONFIG } from '../data/defaultCatalog';
+import type {
+  CategoryFolder,
+  InstallQueueItem,
+  Language,
+  LauncherConfig,
+  ProgramItem,
+  ScannedFileEntry,
+} from '../types/launcher';
+
+export function sortCategories(categories: CategoryFolder[]): CategoryFolder[] {
+  return [...categories].sort((a, b) => a.order - b.order);
+}
+
+export function hydrateCatalogEmojis(config: LauncherConfig): LauncherConfig {
+  const defaultCatEmoji = new Map(
+    DEFAULT_LAUNCHER_CONFIG.categories.map((c) => [c.id, c.emoji])
+  );
+  const defaultProgEmoji = new Map(
+    DEFAULT_LAUNCHER_CONFIG.programs.map((p) => [p.id, p.emoji])
+  );
+
+  return {
+    ...config,
+    categories: config.categories.map((cat) => ({
+      ...cat,
+      emoji: cat.emoji || defaultCatEmoji.get(cat.id) || '📁',
+    })),
+    programs: config.programs.map((prog) => ({
+      ...prog,
+      emoji: prog.emoji || defaultProgEmoji.get(prog.id) || '⚙️',
+    })),
+  };
+}
+
+export function filterPrograms(
+  programs: ProgramItem[],
+  activeCategoryId: string | 'all',
+  searchQuery: string
+): ProgramItem[] {
+  const q = searchQuery.trim().toLowerCase();
+  return programs.filter((prog) => {
+    const matchesCat = activeCategoryId === 'all' || prog.categoryId === activeCategoryId;
+    if (!matchesCat) return false;
+    if (!q) return true;
+    return (
+      prog.nameKo.toLowerCase().includes(q) ||
+      prog.nameEn.toLowerCase().includes(q) ||
+      prog.exeName.toLowerCase().includes(q) ||
+      prog.descriptionKo.toLowerCase().includes(q) ||
+      prog.descriptionEn.toLowerCase().includes(q)
+    );
+  });
+}
+
+export function toggleProgramSelection(
+  programs: ProgramItem[],
+  programId: string
+): ProgramItem[] {
+  return programs.map((p) =>
+    p.id === programId ? { ...p, checked: !p.checked } : p
+  );
+}
+
+export function setProgramsSelectionByIds(
+  programs: ProgramItem[],
+  targetIds: string[],
+  checked: boolean
+): ProgramItem[] {
+  const idSet = new Set(targetIds);
+  return programs.map((p) => (idSet.has(p.id) ? { ...p, checked } : p));
+}
+
+export function getSelectedPrograms(programs: ProgramItem[]): ProgramItem[] {
+  return programs.filter((p) => p.checked);
+}
+
+export const EXECUTABLE_EXT_REGEX = /\.(exe|msi|bat|cmd)$/i;
+
+const GENERIC_LAUNCHER_NAMES = new Set([
+  'setup',
+  'set-up',
+  'install',
+  'installer',
+  'autorun',
+  'autoplay',
+  'launcher',
+  'start',
+  'run',
+  'portable',
+]);
+
+const AVOID_EXE_TOKENS = [
+  'unins',
+  'uninstall',
+  'uninst',
+  'cleanup',
+  'crashreport',
+  'crashpad',
+  'updater',
+  'vcredist',
+  'dotnet',
+  'dxsetup',
+  'webview',
+  'redist',
+];
+
+const AVOID_SUBDIR_SEGMENTS = [
+  '\\packages\\',
+  '\\resources\\',
+  '\\redist\\',
+  '\\support\\',
+  '\\3rdparty\\',
+  '\\common\\',
+  '\\runtime\\',
+  '\\prereq\\',
+];
+
+const NOISE_HINT_TOKENS = new Set([
+  'setup',
+  'install',
+  'installer',
+  'portable',
+  'exe',
+  'msi',
+  'bat',
+  'cmd',
+  'x64',
+  'x86',
+  'win64',
+  'win32',
+  'the',
+  'and',
+  'for',
+]);
+
+export function normalizeExeRelativePath(exeName: string): string {
+  return exeName
+    .trim()
+    .replace(/\//g, '\\')
+    .replace(/^\\+|\\+$/g, '');
+}
+
+export function normalizeSearchToken(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[\s_\-()\[\].]+/g, '');
+}
+
+export function extractProgramHints(parts: string[]): string[] {
+  const seen = new Set<string>();
+  for (const part of parts) {
+    if (!part) continue;
+    const strippedExt = part.replace(EXECUTABLE_EXT_REGEX, '');
+    const whole = normalizeSearchToken(strippedExt);
+    if (whole.length >= 2 && !NOISE_HINT_TOKENS.has(whole)) {
+      seen.add(whole);
+    }
+    const pieces = strippedExt.split(/[\s_\-()\[\].\\/,]+/);
+    for (const piece of pieces) {
+      const tok = normalizeSearchToken(piece);
+      if (tok.length >= 2 && !NOISE_HINT_TOKENS.has(tok)) {
+        seen.add(tok);
+      }
+    }
+  }
+  return Array.from(seen);
+}
+
+export function scoreExecutableCandidate(
+  relPath: string,
+  hints: string[]
+): number {
+  const normRel = normalizeExeRelativePath(relPath);
+  if (!normRel || !EXECUTABLE_EXT_REGEX.test(normRel)) return -10000;
+
+  const lowerRel = '\\' + normRel.toLowerCase();
+  const segments = normRel.split('\\');
+  const depth = Math.max(0, segments.length - 1);
+  const fileName = segments[segments.length - 1];
+  const stem = fileName.replace(EXECUTABLE_EXT_REGEX, '');
+  const lowerStem = stem.toLowerCase();
+  const tokenStem = normalizeSearchToken(stem);
+  const extMatch = fileName.match(EXECUTABLE_EXT_REGEX);
+  const ext = extMatch ? extMatch[0].toLowerCase() : '';
+
+  let score = 0;
+
+  // Depth preference (files at root of the app folder strongly preferred)
+  if (depth === 0) score += 200;
+  else if (depth === 1) score += 80;
+  else score -= depth * 35;
+
+  // Avoid internal helper / redistributable / uninstaller executables unless explicitly requested
+  const hintsAll = hints.join(' ');
+  const isUnwanted = AVOID_EXE_TOKENS.some(
+    (tok) => lowerStem.includes(tok) && !hintsAll.includes(tok)
+  );
+  if (isUnwanted) score -= 1000;
+
+  if (AVOID_SUBDIR_SEGMENTS.some((seg) => lowerRel.includes(seg))) {
+    score -= 350;
+  }
+
+  // Match against program/folder hints
+  for (const hint of hints) {
+    if (tokenStem === hint) {
+      score += 500;
+    } else if (
+      hint.length >= 3 &&
+      (tokenStem.includes(hint) || hint.includes(tokenStem))
+    ) {
+      score += 320;
+    }
+  }
+
+  // Prefer primary installer / portable entry filenames
+  if (GENERIC_LAUNCHER_NAMES.has(lowerStem)) {
+    score += 240;
+  } else if (
+    /(setup|install|inst|portable|launcher|main)/i.test(lowerStem)
+  ) {
+    score += 140;
+  }
+
+  if (ext === '.exe') score += 70;
+  else if (ext === '.msi') score += 50;
+  else score += 25;
+
+  return score;
+}
+
+export function pickBestExecutableFromList(
+  candidates: string[],
+  hints: string[]
+): string | null {
+  let bestPath: string | null = null;
+  let bestScore = -Infinity;
+
+  for (const cand of candidates) {
+    const score = scoreExecutableCandidate(cand, hints);
+    if (score > bestScore) {
+      bestScore = score;
+      bestPath = normalizeExeRelativePath(cand);
+    } else if (score === bestScore && bestPath) {
+      const cleanCand = normalizeExeRelativePath(cand);
+      if (cleanCand.length < bestPath.length) {
+        bestPath = cleanCand;
+      }
+    }
+  }
+
+  return bestPath;
+}
+
+export function deriveScannedProgramName(
+  programFolderName: string | null,
+  fileName: string
+): string {
+  const leaf = normalizeExeRelativePath(fileName).split('\\').pop() || fileName;
+  const stem = leaf.replace(EXECUTABLE_EXT_REGEX, '').trim();
+  if (programFolderName && programFolderName.trim()) {
+    if (!stem || GENERIC_LAUNCHER_NAMES.has(stem.toLowerCase())) {
+      return programFolderName.trim();
+    }
+    return programFolderName.trim();
+  }
+  return stem || leaf;
+}
+
+export function getExeFullPath(
+  rootFolder: string,
+  category: CategoryFolder | undefined,
+  program: ProgramItem
+): string {
+  const cleanRoot = rootFolder.replace(/[\\/]+$/, '') || '.\\Installers';
+  const folder = category ? category.folderName : 'Misc';
+  const cleanExe = normalizeExeRelativePath(program.exeName);
+  return `${cleanRoot}\\${folder}\\${cleanExe}`;
+}
+
+export function buildInstallQueue(
+  rootFolder: string,
+  categories: CategoryFolder[],
+  programsToInstall: ProgramItem[],
+  useSilentArgs: boolean
+): InstallQueueItem[] {
+  const catMap = new Map(categories.map((c) => [c.id, c]));
+  return programsToInstall.map((prog) => {
+    const exePath = getExeFullPath(rootFolder, catMap.get(prog.categoryId), prog);
+    const args = useSilentArgs && prog.silentArgs.trim() ? ` ${prog.silentArgs.trim()}` : '';
+    return {
+      programId: prog.id,
+      emoji: prog.emoji || '⚙️',
+      nameKo: prog.nameKo,
+      nameEn: prog.nameEn,
+      exePath,
+      commandLine: `"${exePath}"${args}`,
+      status: 'pending',
+    };
+  });
+}
+
+export interface AddCategoryInput {
+  order?: number;
+  emoji?: string;
+  folderName: string;
+  nameKo: string;
+  nameEn: string;
+  descriptionKo?: string;
+  descriptionEn?: string;
+}
+
+export function addCategory(
+  categories: CategoryFolder[],
+  input: AddCategoryInput
+): CategoryFolder[] {
+  const maxOrder = categories.reduce((max, c) => Math.max(max, c.order), 0);
+  const order = input.order && input.order > 0 ? input.order : maxOrder + 1;
+  const id = `cat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const folderName = input.folderName.trim() || `${order}. ${input.nameKo.trim()}`;
+  const newCat: CategoryFolder = {
+    id,
+    order,
+    emoji: (input.emoji ?? '').trim() || '📁',
+    folderName,
+    nameKo: input.nameKo.trim(),
+    nameEn: input.nameEn.trim() || input.nameKo.trim(),
+    descriptionKo: (input.descriptionKo ?? '').trim(),
+    descriptionEn: (input.descriptionEn ?? '').trim(),
+  };
+  return sortCategories([...categories, newCat]);
+}
+
+export function updateCategory(
+  categories: CategoryFolder[],
+  categoryId: string,
+  patch: Partial<Omit<CategoryFolder, 'id'>>
+): CategoryFolder[] {
+  return sortCategories(
+    categories.map((c) => (c.id === categoryId ? { ...c, ...patch } : c))
+  );
+}
+
+export function deleteCategoryAndPrograms(
+  categories: CategoryFolder[],
+  programs: ProgramItem[],
+  categoryId: string
+): { categories: CategoryFolder[]; programs: ProgramItem[] } {
+  return {
+    categories: categories.filter((c) => c.id !== categoryId),
+    programs: programs.filter((p) => p.categoryId !== categoryId),
+  };
+}
+
+export interface AddProgramInput {
+  categoryId: string;
+  emoji?: string;
+  nameKo: string;
+  nameEn: string;
+  exeName: string;
+  silentArgs?: string;
+  descriptionKo?: string;
+  descriptionEn?: string;
+  checked?: boolean;
+}
+
+export function addProgram(
+  programs: ProgramItem[],
+  input: AddProgramInput
+): ProgramItem[] {
+  const id = `prog-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const newProg: ProgramItem = {
+    id,
+    categoryId: input.categoryId,
+    emoji: (input.emoji ?? '').trim() || '⚙️',
+    nameKo: input.nameKo.trim(),
+    nameEn: input.nameEn.trim() || input.nameKo.trim(),
+    exeName: input.exeName.trim(),
+    silentArgs: (input.silentArgs ?? '').trim(),
+    descriptionKo: (input.descriptionKo ?? '').trim(),
+    descriptionEn: (input.descriptionEn ?? '').trim(),
+    checked: input.checked ?? true,
+  };
+  return [...programs, newProg];
+}
+
+export function updateProgram(
+  programs: ProgramItem[],
+  programId: string,
+  patch: Partial<Omit<ProgramItem, 'id'>>
+): ProgramItem[] {
+  return programs.map((p) => (p.id === programId ? { ...p, ...patch } : p));
+}
+
+export function deleteProgram(
+  programs: ProgramItem[],
+  programId: string
+): ProgramItem[] {
+  return programs.filter((p) => p.id !== programId);
+}
+
+export function mergeScannedEntries(
+  categories: CategoryFolder[],
+  programs: ProgramItem[],
+  entries: ScannedFileEntry[]
+): { categories: CategoryFolder[]; programs: ProgramItem[]; addedCount: number } {
+  let nextCategories = [...categories];
+  let nextPrograms = [...programs];
+  let addedCount = 0;
+
+  for (const entry of entries) {
+    const cleanFolder = entry.folderName.trim();
+    const cleanFile = normalizeExeRelativePath(entry.fileName);
+    if (!cleanFolder || !cleanFile) continue;
+
+    let category = nextCategories.find(
+      (c) =>
+        c.folderName.toLowerCase() === cleanFolder.toLowerCase() ||
+        c.nameKo.toLowerCase() === cleanFolder.toLowerCase() ||
+        c.nameEn.toLowerCase() === cleanFolder.toLowerCase()
+    );
+
+    if (!category) {
+      const orderMatch = cleanFolder.match(/^(\d+)\s*[._-]\s*(.+)$/);
+      const order = orderMatch
+        ? Number(orderMatch[1])
+        : nextCategories.reduce((m, c) => Math.max(m, c.order), 0) + 1;
+      const label = orderMatch ? orderMatch[2].trim() : cleanFolder;
+      nextCategories = addCategory(nextCategories, {
+        order,
+        emoji: '📁',
+        folderName: cleanFolder,
+        nameKo: label,
+        nameEn: label,
+        descriptionKo: `${cleanFolder} 폴더에서 스캔됨`,
+        descriptionEn: `Scanned from ${cleanFolder}`,
+      });
+      category = nextCategories.find((c) => c.folderName === cleanFolder)!;
+    }
+
+    const existsExact = nextPrograms.some(
+      (p) =>
+        p.categoryId === category!.id &&
+        normalizeExeRelativePath(p.exeName).toLowerCase() ===
+          cleanFile.toLowerCase()
+    );
+
+    if (!existsExact) {
+      const fileSegments = cleanFile.split('\\');
+      const progFolderName =
+        fileSegments.length > 1 ? fileSegments[0].trim() : '';
+      const folderTok = normalizeSearchToken(progFolderName);
+
+      const existingByFolderIdx =
+        folderTok.length >= 2
+          ? nextPrograms.findIndex((p) => {
+              if (p.categoryId !== category!.id) return false;
+              const koTok = normalizeSearchToken(p.nameKo);
+              const enTok = normalizeSearchToken(p.nameEn);
+              return (
+                koTok === folderTok ||
+                enTok === folderTok ||
+                (koTok.length >= 2 &&
+                  (koTok.includes(folderTok) || folderTok.includes(koTok))) ||
+                (enTok.length >= 2 &&
+                  (enTok.includes(folderTok) || folderTok.includes(enTok)))
+              );
+            })
+          : -1;
+
+      if (existingByFolderIdx >= 0) {
+        const existingProg = nextPrograms[existingByFolderIdx];
+        nextPrograms[existingByFolderIdx] = {
+          ...existingProg,
+          exeName: cleanFile,
+        };
+      } else {
+        const leafName = fileSegments[fileSegments.length - 1];
+        const baseName =
+          entry.displayName?.trim() ||
+          deriveScannedProgramName(progFolderName || null, leafName);
+        nextPrograms = addProgram(nextPrograms, {
+          categoryId: category.id,
+          emoji: '💿',
+          nameKo: baseName,
+          nameEn: baseName,
+          exeName: cleanFile,
+          silentArgs: '',
+          descriptionKo: `${cleanFolder}\\${cleanFile}`,
+          descriptionEn: `${cleanFolder}\\${cleanFile}`,
+          checked: false,
+        });
+        addedCount++;
+      }
+    }
+  }
+
+  return {
+    categories: sortCategories(nextCategories),
+    programs: nextPrograms,
+    addedCount,
+  };
+}
+
+export function getCategoryDisplayName(
+  category: CategoryFolder,
+  lang: Language
+): string {
+  const icon = category.emoji || '📁';
+  return `${icon} ${lang === 'ko' ? category.nameKo : category.nameEn}`;
+}

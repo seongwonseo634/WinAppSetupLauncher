@@ -1,0 +1,6 @@
+{
+  "name": "WinSetup Launcher",
+  "description": "Windows post-install all-in-one software launcher, folder manager, and native .EXE package builder.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

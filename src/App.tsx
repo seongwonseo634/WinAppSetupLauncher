@@ -1,0 +1,1072 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  CheckSquare,
+  FileArchive,
+  Folder,
+  FolderPlus,
+  FolderSearch,
+  Globe,
+  Moon,
+  Pencil,
+  Play,
+  Plus,
+  Search,
+  Square,
+  Sun,
+  Trash2,
+} from 'lucide-react';
+import { DEFAULT_LAUNCHER_CONFIG } from './data/defaultCatalog';
+import { UI_COPY } from './data/i18n';
+import type {
+  CategoryFolder,
+  InstallQueueItem,
+  Language,
+  LauncherConfig,
+  ProgramItem,
+  ScannedFileEntry,
+  ThemeMode,
+  WorkspaceTab,
+} from './types/launcher';
+import {
+  EXECUTABLE_EXT_REGEX,
+  addCategory,
+  addProgram,
+  buildInstallQueue,
+  deleteCategoryAndPrograms,
+  deleteProgram,
+  deriveScannedProgramName,
+  extractProgramHints,
+  filterPrograms,
+  getCategoryDisplayName,
+  getExeFullPath,
+  getSelectedPrograms,
+  hydrateCatalogEmojis,
+  mergeScannedEntries,
+  normalizeExeRelativePath,
+  pickBestExecutableFromList,
+  setProgramsSelectionByIds,
+  sortCategories,
+  toggleProgramSelection,
+  updateCategory,
+  updateProgram,
+} from './utils/launcherLogic';
+import { HeaderBar } from './components/HeaderBar';
+import { CategoryModal } from './components/CategoryModal';
+import { ProgramModal } from './components/ProgramModal';
+import { InstallRunnerModal } from './components/InstallRunnerModal';
+import { StructureView } from './components/StructureView';
+import { BuildExeView } from './components/BuildExeView';
+import { HelpGuideView } from './components/HelpGuideView';
+
+const STORAGE_CONFIG_KEY = 'winappsetup_launcher_config_v1';
+const STORAGE_THEME_KEY = 'winappsetup_launcher_theme_v1';
+const STORAGE_LANG_KEY = 'winappsetup_launcher_lang_v1';
+
+interface DirectoryHandleLike {
+  name: string;
+  kind: 'file' | 'directory';
+  entries?: () => AsyncIterable<[string, DirectoryHandleLike]>;
+}
+
+function loadInitialConfig(): LauncherConfig {
+  try {
+    const raw =
+      localStorage.getItem(STORAGE_CONFIG_KEY) ??
+      localStorage.getItem('winsetup_launcher_config_v1');
+    if (raw) {
+      const parsed = JSON.parse(raw) as LauncherConfig;
+      if (
+        parsed &&
+        Array.isArray(parsed.categories) &&
+        Array.isArray(parsed.programs)
+      ) {
+        return hydrateCatalogEmojis(parsed);
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_LAUNCHER_CONFIG;
+}
+
+export default function App() {
+  const [config, setConfig] = useState<LauncherConfig>(loadInitialConfig);
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    try {
+      const val =
+        localStorage.getItem(STORAGE_THEME_KEY) ??
+        localStorage.getItem('winsetup_launcher_theme_v1');
+      return val === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
+  const [lang, setLang] = useState<Language>(() => {
+    try {
+      const val =
+        localStorage.getItem(STORAGE_LANG_KEY) ??
+        localStorage.getItem('winsetup_launcher_lang_v1');
+      return val === 'en' ? 'en' : 'ko';
+    } catch {
+      return 'ko';
+    }
+  });
+
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('launcher');
+  const [activeCategoryId, setActiveCategoryId] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [useSilentArgs, setUseSilentArgs] = useState(true);
+  const [scanNotice, setScanNotice] = useState('');
+  const [completedIds, setCompletedIds] = useState<Set<string>>(() => new Set());
+
+  // Modals state
+  const [categoryModalState, setCategoryModalState] = useState<{
+    open: boolean;
+    editing: CategoryFolder | null;
+  }>({ open: false, editing: null });
+
+  const [programModalState, setProgramModalState] = useState<{
+    open: boolean;
+    editing: ProgramItem | null;
+    defaultCategoryId: string;
+  }>({ open: false, editing: null, defaultCategoryId: 'all' });
+
+  const [installModal, setInstallModal] = useState<{
+    open: boolean;
+    single: boolean;
+    queue: InstallQueueItem[];
+    isRunning: boolean;
+  }>({ open: false, single: false, queue: [], isRunning: false });
+
+  const runnerTimerRef = useRef<number | null>(null);
+
+  const t = UI_COPY[lang];
+
+  useEffect(() => {
+    const rootEl = document.documentElement;
+    if (theme === 'dark') {
+      rootEl.classList.add('dark');
+    } else {
+      rootEl.classList.remove('dark');
+    }
+    try {
+      localStorage.setItem(STORAGE_THEME_KEY, theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    try {
+      localStorage.setItem(STORAGE_LANG_KEY, lang);
+    } catch {
+      // ignore
+    }
+  }, [lang]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_CONFIG_KEY, JSON.stringify(config));
+    } catch {
+      // ignore
+    }
+  }, [config]);
+
+  useEffect(() => {
+    return () => {
+      if (runnerTimerRef.current) {
+        window.clearTimeout(runnerTimerRef.current);
+      }
+    };
+  }, []);
+
+  const categories = useMemo(
+    () => sortCategories(config.categories),
+    [config.categories]
+  );
+
+  const categoryMap = useMemo(
+    () => new Map(categories.map((c) => [c.id, c])),
+    [categories]
+  );
+
+  const visiblePrograms = useMemo(
+    () => filterPrograms(config.programs, activeCategoryId, searchQuery),
+    [config.programs, activeCategoryId, searchQuery]
+  );
+
+  const selectedPrograms = useMemo(
+    () => getSelectedPrograms(config.programs),
+    [config.programs]
+  );
+
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of config.programs) {
+      counts.set(p.categoryId, (counts.get(p.categoryId) ?? 0) + 1);
+    }
+    return counts;
+  }, [config.programs]);
+
+  const startQueueRunner = (programsToRun: ProgramItem[], isSingle: boolean) => {
+    if (programsToRun.length === 0) return;
+    if (runnerTimerRef.current) {
+      window.clearTimeout(runnerTimerRef.current);
+    }
+
+    const initialQueue = buildInstallQueue(
+      config.rootFolder,
+      categories,
+      programsToRun,
+      useSilentArgs
+    );
+
+    setInstallModal({
+      open: true,
+      single: isSingle,
+      queue: initialQueue,
+      isRunning: true,
+    });
+
+    const stepInstall = (index: number) => {
+      if (index >= initialQueue.length) {
+        setInstallModal((prev) => ({ ...prev, isRunning: false }));
+        return;
+      }
+
+      setInstallModal((prev) => ({
+        ...prev,
+        queue: prev.queue.map((item, idx) =>
+          idx === index ? { ...item, status: 'running' } : item
+        ),
+      }));
+
+      runnerTimerRef.current = window.setTimeout(() => {
+        const finishedId = initialQueue[index].programId;
+        setCompletedIds((prev) => {
+          const next = new Set(prev);
+          next.add(finishedId);
+          return next;
+        });
+
+        setInstallModal((prev) => ({
+          ...prev,
+          queue: prev.queue.map((item, idx) =>
+            idx === index ? { ...item, status: 'completed' } : item
+          ),
+        }));
+
+        runnerTimerRef.current = window.setTimeout(() => {
+          stepInstall(index + 1);
+        }, 160);
+      }, 380);
+    };
+
+    stepInstall(0);
+  };
+
+  const handleScanLocalFolder = async () => {
+    const picker = (window as unknown as { showDirectoryPicker?: () => Promise<DirectoryHandleLike> })
+      .showDirectoryPicker;
+    if (!picker) {
+      setScanNotice(t.scanUnsupported);
+      return;
+    }
+
+    const collectRelExecutables = async (
+      dirHandle: DirectoryHandleLike,
+      prefix: string,
+      depth: number,
+      outList: string[]
+    ): Promise<void> => {
+      if (!dirHandle.entries || depth > 3) return;
+      for await (const [entryName, entryHandle] of dirHandle.entries()) {
+        const rel = prefix ? `${prefix}\\${entryName}` : entryName;
+        if (entryHandle.kind === 'file' && EXECUTABLE_EXT_REGEX.test(entryName)) {
+          outList.push(rel);
+        } else if (entryHandle.kind === 'directory' && depth < 3) {
+          await collectRelExecutables(entryHandle, rel, depth + 1, outList);
+        }
+      }
+    };
+
+    try {
+      const rootHandle = await picker();
+      const scanned: ScannedFileEntry[] = [];
+      if (rootHandle.entries) {
+        for await (const [subName, subHandle] of rootHandle.entries()) {
+          if (subHandle.kind === 'directory' && subHandle.entries) {
+            for await (const [itemName, itemHandle] of subHandle.entries()) {
+              if (
+                itemHandle.kind === 'file' &&
+                EXECUTABLE_EXT_REGEX.test(itemName)
+              ) {
+                scanned.push({ folderName: subName, fileName: itemName });
+              } else if (itemHandle.kind === 'directory') {
+                const nestedCandidates: string[] = [];
+                await collectRelExecutables(itemHandle, '', 0, nestedCandidates);
+                if (nestedCandidates.length > 0) {
+                  const pickedRel = pickBestExecutableFromList(
+                    nestedCandidates,
+                    extractProgramHints([itemName])
+                  );
+                  if (pickedRel) {
+                    scanned.push({
+                      folderName: subName,
+                      fileName: `${itemName}\\${pickedRel}`,
+                      displayName: deriveScannedProgramName(itemName, pickedRel),
+                    });
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      const merged = mergeScannedEntries(
+        config.categories,
+        config.programs,
+        scanned
+      );
+      setConfig((prev) => ({
+        ...prev,
+        rootFolder: rootHandle.name ? `${rootHandle.name}\\` : prev.rootFolder,
+        categories: merged.categories,
+        programs: merged.programs,
+      }));
+      setScanNotice(`${t.scanComplete} (+${merged.addedCount})`);
+    } catch {
+      // User cancelled directory picker
+    }
+  };
+
+  const handleSaveCategory = (data: {
+    order: number;
+    emoji: string;
+    folderName: string;
+    nameKo: string;
+    nameEn: string;
+    descriptionKo: string;
+    descriptionEn: string;
+  }) => {
+    if (categoryModalState.editing) {
+      setConfig((prev) => ({
+        ...prev,
+        categories: updateCategory(
+          prev.categories,
+          categoryModalState.editing!.id,
+          data
+        ),
+      }));
+    } else {
+      setConfig((prev) => ({
+        ...prev,
+        categories: addCategory(prev.categories, data),
+      }));
+    }
+    setCategoryModalState({ open: false, editing: null });
+  };
+
+  const handleDeleteCategory = (catId: string) => {
+    setConfig((prev) => {
+      const next = deleteCategoryAndPrograms(
+        prev.categories,
+        prev.programs,
+        catId
+      );
+      return { ...prev, ...next };
+    });
+    if (activeCategoryId === catId) {
+      setActiveCategoryId('all');
+    }
+  };
+
+  const handleSaveProgram = (data: {
+    categoryId: string;
+    emoji: string;
+    nameKo: string;
+    nameEn: string;
+    exeName: string;
+    silentArgs: string;
+    descriptionKo: string;
+    descriptionEn: string;
+  }) => {
+    if (programModalState.editing) {
+      setConfig((prev) => ({
+        ...prev,
+        programs: updateProgram(
+          prev.programs,
+          programModalState.editing!.id,
+          data
+        ),
+      }));
+    } else {
+      setConfig((prev) => ({
+        ...prev,
+        programs: addProgram(prev.programs, { ...data, checked: true }),
+      }));
+    }
+    setProgramModalState({
+      open: false,
+      editing: null,
+      defaultCategoryId: 'all',
+    });
+  };
+
+  const handleDeleteProgram = (progId: string) => {
+    setConfig((prev) => ({
+      ...prev,
+      programs: deleteProgram(prev.programs, progId),
+    }));
+  };
+
+  const handleResetDefaults = () => {
+    setConfig(DEFAULT_LAUNCHER_CONFIG);
+    setActiveCategoryId('all');
+    setSearchQuery('');
+    setCompletedIds(new Set());
+  };
+
+  const visibleIds = visiblePrograms.map((p) => p.id);
+  const allVisibleSelected =
+    visiblePrograms.length > 0 && visiblePrograms.every((p) => p.checked);
+
+  return (
+    <div className="min-h-screen flex flex-col zone-canvas text-slate-900 dark:text-slate-100">
+      <HeaderBar
+        lang={lang}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        selectedCount={selectedPrograms.length}
+        onInstallSelected={() => startQueueRunner(selectedPrograms, false)}
+      />
+
+      {/* Workspace Control Strip */}
+      <div className="zone-toolbar">
+        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap xl:flex-nowrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <label
+              htmlFor="root-folder-input"
+              className="text-xs font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap"
+            >
+              {t.rootPathLabel}
+            </label>
+            <input
+              id="root-folder-input"
+              type="text"
+              value={config.rootFolder}
+              onChange={(e) =>
+                setConfig((prev) => ({ ...prev, rootFolder: e.target.value }))
+              }
+              placeholder={t.rootPathPlaceholder}
+              className="emboss-input w-40 sm:w-48 px-2.5 py-1.5 text-xs font-mono rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+            <div className="hidden lg:flex items-center gap-1.5">
+              {[
+                ['D:\\Installers', t.drivePresetD],
+                ['X:\\Installers', t.drivePresetPe],
+                ['.\\Installers', t.drivePresetRelative],
+              ].map(([presetPath, presetLabel]) => (
+                <button
+                  key={presetPath}
+                  type="button"
+                  onClick={() =>
+                    setConfig((prev) => ({ ...prev, rootFolder: presetPath }))
+                  }
+                  className={`px-2.5 py-1 text-xs font-mono rounded-md whitespace-nowrap ${
+                    config.rootFolder === presetPath
+                      ? 'emboss-btn-primary'
+                      : 'emboss-btn text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  {presetLabel}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={handleScanLocalFolder}
+              className="emboss-btn-emerald inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap shrink-0"
+            >
+              <FolderSearch className="w-3.5 h-3.5" aria-hidden="true" />
+              {t.scanFolderBtn}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Language Switcher */}
+            <div
+              className="emboss-well inline-flex items-center p-0.5 rounded-lg"
+              role="group"
+              aria-label="Language"
+            >
+              <button
+                type="button"
+                onClick={() => setLang('ko')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
+                  lang === 'ko'
+                    ? 'emboss-btn text-slate-900 dark:text-slate-50 font-semibold'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/75 dark:hover:bg-slate-800/75'
+                }`}
+              >
+                <Globe className="w-3 h-3" aria-hidden="true" />
+                {t.langKo}
+              </button>
+              <button
+                type="button"
+                onClick={() => setLang('en')}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
+                  lang === 'en'
+                    ? 'emboss-btn text-slate-900 dark:text-slate-50 font-semibold'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/75 dark:hover:bg-slate-800/75'
+                }`}
+              >
+                {t.langEn}
+              </button>
+            </div>
+
+            {/* Light / Dark Mode Switcher */}
+            <div
+              className="emboss-well inline-flex items-center p-0.5 rounded-lg"
+              role="group"
+              aria-label="Theme"
+            >
+              <button
+                type="button"
+                onClick={() => setTheme('light')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
+                  theme === 'light'
+                    ? 'emboss-btn text-slate-900 dark:text-slate-50 font-semibold'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/75 dark:hover:bg-slate-800/75'
+                }`}
+              >
+                <Sun className="w-3 h-3" aria-hidden="true" />
+                {t.themeLight}
+              </button>
+              <button
+                type="button"
+                onClick={() => setTheme('dark')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
+                  theme === 'dark'
+                    ? 'emboss-btn text-slate-900 dark:text-slate-50 font-semibold'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/75 dark:hover:bg-slate-800/75'
+                }`}
+              >
+                <Moon className="w-3 h-3" aria-hidden="true" />
+                {t.themeDark}
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('build')}
+              className="emboss-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg text-slate-800 dark:text-slate-100 whitespace-nowrap"
+            >
+              <FileArchive className="w-3.5 h-3.5" aria-hidden="true" />
+              {t.exportZipBtn}
+            </button>
+          </div>
+        </div>
+
+        {scanNotice && (
+          <div className="max-w-[1400px] mx-auto px-4 sm:px-6 pb-2.5">
+            <p className="text-xs text-blue-700 dark:text-blue-300 font-medium">
+              {scanNotice}
+            </p>
+          </div>
+        )}
+      </div>
+
+      <main className="flex-1 max-w-[1400px] w-full mx-auto px-4 sm:px-6 py-6">
+        {activeTab === 'launcher' && (
+          <div className="space-y-6">
+            {/* Concise Hero Header */}
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+              <div>
+                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-50 [text-wrap:balance]">
+                  {t.heroHeadline}
+                </h1>
+                <p className="text-sm text-slate-600 dark:text-slate-300 mt-1.5 max-w-2xl">
+                  {t.heroSubtitle}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCategoryModalState({ open: true, editing: null })
+                  }
+                  className="emboss-btn inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-lg text-slate-800 dark:text-slate-100 whitespace-nowrap"
+                >
+                  <FolderPlus className="w-4 h-4" aria-hidden="true" />
+                  {t.addCategoryBtn}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setProgramModalState({
+                      open: true,
+                      editing: null,
+                      defaultCategoryId: activeCategoryId,
+                    })
+                  }
+                  className="emboss-btn inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-lg text-slate-800 dark:text-slate-100 whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4" aria-hidden="true" />
+                  {t.addProgramBtn}
+                </button>
+              </div>
+            </div>
+
+            {/* Sidebar + Main Program Table */}
+            <div className="grid grid-cols-1 lg:grid-cols-[268px_minmax(0,1fr)] gap-6 items-start">
+              {/* Left Sidebar: Subfolders */}
+              <aside
+                aria-label={t.categoriesTitle}
+                className="emboss-panel zone-sidebar zone-accent-indigo rounded-xl p-3 pt-3.5 space-y-2"
+              >
+                <div className="px-2 py-1 flex items-center justify-between">
+                  <span className="text-xs font-bold text-indigo-700 dark:text-indigo-300">
+                    {t.categoriesTitle}
+                  </span>
+                  <span className="emboss-well px-2 py-0.5 rounded text-xs font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                    {categories.length}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveCategoryId('all')}
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm font-semibold text-left ${
+                    activeCategoryId === 'all'
+                      ? 'emboss-btn-primary'
+                      : 'emboss-btn text-slate-800 dark:text-slate-100'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 truncate">
+                    <Folder className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{t.allCategories}</span>
+                  </span>
+                  <span
+                    className={`text-xs tabular-nums ${
+                      activeCategoryId === 'all'
+                        ? 'text-blue-100'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {config.programs.length}
+                  </span>
+                </button>
+
+                <div className="pt-0.5 space-y-1.5">
+                  {categories.map((cat) => {
+                    const isSelected = activeCategoryId === cat.id;
+                    const count = categoryCounts.get(cat.id) ?? 0;
+                    return (
+                      <div key={cat.id} className="group flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setActiveCategoryId(cat.id)}
+                          className={`flex-1 min-w-0 flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm font-medium text-left ${
+                            isSelected
+                              ? 'emboss-btn-primary font-semibold'
+                              : 'emboss-btn text-slate-800 dark:text-slate-100'
+                          }`}
+                        >
+                          <span className="truncate">
+                            {getCategoryDisplayName(cat, lang)}
+                          </span>
+                          <span
+                            className={`text-xs tabular-nums shrink-0 ${
+                              isSelected
+                                ? 'text-blue-100'
+                                : 'text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            {count}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCategoryModalState({ open: true, editing: cat })
+                          }
+                          aria-label={`${t.editBtn} ${cat.folderName}`}
+                          className="emboss-btn p-2.5 rounded-lg text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-50 shrink-0"
+                        >
+                          <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </aside>
+
+              {/* Main Program Installer Grid */}
+              <section className="space-y-4 min-w-0">
+                {/* Filter & Batch Action Bar */}
+                <div className="emboss-panel zone-surface zone-accent-amber rounded-xl p-4 pt-4.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                  <div className="relative flex-1 max-w-md">
+                    <Search
+                      className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="search"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder={t.searchPlaceholder}
+                      aria-label={t.searchPlaceholder}
+                      className="emboss-input w-full pl-9 pr-3 py-2 text-sm rounded-lg text-slate-900 dark:text-slate-50 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="inline-flex items-center gap-2 px-2 py-1 rounded-md text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100/90 dark:hover:bg-slate-800/70 hover:text-blue-700 dark:hover:text-sky-300 transition-colors cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={useSilentArgs}
+                        onChange={(e) => setUseSilentArgs(e.target.checked)}
+                        className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-600 cursor-pointer"
+                      />
+                      <span>{t.silentModeLabel}</span>
+                    </label>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          programs: setProgramsSelectionByIds(
+                            prev.programs,
+                            visibleIds,
+                            !allVisibleSelected
+                          ),
+                        }))
+                      }
+                      className="emboss-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg text-slate-800 dark:text-slate-100 whitespace-nowrap"
+                    >
+                      {allVisibleSelected ? (
+                        <Square className="w-3.5 h-3.5" aria-hidden="true" />
+                      ) : (
+                        <CheckSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                      {allVisibleSelected
+                        ? t.deselectAllVisible
+                        : t.selectAllVisible}
+                    </button>
+
+                    <span className="emboss-well px-2.5 py-1 rounded-md text-xs font-bold text-amber-700 dark:text-amber-300 tabular-nums whitespace-nowrap">
+                      {t.selectedCountLabel}: {selectedPrograms.length}
+                      {t.programsCountUnit}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Programs Table */}
+                {visiblePrograms.length === 0 ? (
+                  <div className="emboss-panel zone-surface zone-accent-emerald rounded-xl p-12 text-center">
+                    <h2 className="text-base font-semibold text-slate-900 dark:text-slate-50">
+                      {t.emptyTitle}
+                    </h2>
+                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                      {t.emptyDesc}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveCategoryId('all');
+                        setSearchQuery('');
+                      }}
+                      className="emboss-btn-primary mt-4 px-4 py-2 text-sm font-semibold rounded-lg"
+                    >
+                      {t.emptyResetBtn}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="emboss-panel zone-surface zone-accent-emerald rounded-xl overflow-hidden">
+                    <div className="overflow-x-auto pt-0.5">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="zone-table-head border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            <th className="py-3 pl-4 pr-2 w-12">{t.colCheck}</th>
+                            <th className="py-3 px-3">{t.colProgram}</th>
+                            <th className="py-3 px-3 hidden sm:table-cell">
+                              {t.colFolder}
+                            </th>
+                            <th className="py-3 px-3">{t.colExecutable}</th>
+                            <th className="py-3 pl-3 pr-4 text-right">
+                              {t.colAction}
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-sm">
+                          {visiblePrograms.map((prog) => {
+                            const cat = categoryMap.get(prog.categoryId);
+                            const fullPath = getExeFullPath(
+                              config.rootFolder,
+                              cat,
+                              prog
+                            );
+                            const displayName =
+                              lang === 'ko' ? prog.nameKo : prog.nameEn;
+                            const displayDesc =
+                              lang === 'ko'
+                                ? prog.descriptionKo
+                                : prog.descriptionEn;
+                            const isDone = completedIds.has(prog.id);
+
+                            return (
+                              <tr
+                                key={prog.id}
+                                className={`group/row transition-colors ${
+                                  prog.checked
+                                    ? 'bg-sky-50/85 hover:bg-sky-100/80 dark:bg-[#13223D] dark:hover:bg-[#192C4F]'
+                                    : 'hover:bg-slate-100/85 dark:hover:bg-[#15223C]'
+                                }`}
+                              >
+                                <td className="py-2.5 pl-4 pr-2 align-middle">
+                                  <label className="inline-flex items-center justify-center w-10 h-10 -ml-2 cursor-pointer rounded-lg hover:bg-sky-200/50 dark:hover:bg-slate-700/60 transition-colors">
+                                    <input
+                                      type="checkbox"
+                                      checked={prog.checked}
+                                      onChange={() =>
+                                        setConfig((prev) => ({
+                                          ...prev,
+                                          programs: toggleProgramSelection(
+                                            prev.programs,
+                                            prog.id
+                                          ),
+                                        }))
+                                      }
+                                      aria-label={`${t.colCheck} ${displayName}`}
+                                      className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-cyan-600 focus:ring-cyan-500 cursor-pointer"
+                                    />
+                                  </label>
+                                </td>
+
+                                <td className="py-2.5 px-3 align-middle">
+                                  <div className="flex items-center gap-2.5">
+                                    <span
+                                      aria-hidden="true"
+                                      className="emboss-btn w-8 h-8 rounded-lg inline-flex items-center justify-center text-base shrink-0 select-none transition-transform group-hover/row:scale-105 group-hover/row:border-sky-400"
+                                    >
+                                      {prog.emoji || '⚙️'}
+                                    </span>
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-2">
+                                        <span className="font-semibold text-slate-900 dark:text-slate-50 group-hover/row:text-blue-700 dark:group-hover/row:text-sky-300 transition-colors">
+                                          {displayName}
+                                        </span>
+                                        {isDone && (
+                                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                                            <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                                            {t.completedBadge}
+                                          </span>
+                                        )}
+                                      </div>
+                                      {displayDesc && (
+                                        <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 line-clamp-1">
+                                          {displayDesc}
+                                        </p>
+                                      )}
+                                    </div>
+                                  </div>
+                                </td>
+
+                                <td className="py-2.5 px-3 align-middle hidden sm:table-cell text-xs font-semibold text-violet-700 dark:text-violet-300 whitespace-nowrap">
+                                  {cat
+                                    ? getCategoryDisplayName(cat, lang)
+                                    : '-'}
+                                </td>
+
+                                <td className="py-2.5 px-3 align-middle">
+                                  <button
+                                    type="button"
+                                    onClick={() => startQueueRunner([prog], true)}
+                                    title={fullPath}
+                                    className="text-left group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 rounded px-1.5 py-0.5 -mx-1.5 hover:bg-emerald-500/10 transition-colors"
+                                  >
+                                    <span className="block font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-400 group-hover:text-emerald-600 dark:group-hover:text-emerald-300 group-hover:underline">
+                                      {normalizeExeRelativePath(prog.exeName)}
+                                    </span>
+                                    <span className="block font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[240px]">
+                                      {cat?.folderName}\{normalizeExeRelativePath(prog.exeName)}
+                                    </span>
+                                  </button>
+                                </td>
+
+                                <td className="py-2.5 pl-3 pr-4 align-middle text-right">
+                                  <div className="inline-flex items-center justify-end gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        startQueueRunner([prog], true)
+                                      }
+                                      aria-label={`${t.runNowBtn} ${displayName}`}
+                                      className="emboss-btn inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md text-slate-800 dark:text-slate-100 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap"
+                                    >
+                                      <Play
+                                        className="w-3 h-3"
+                                        aria-hidden="true"
+                                      />
+                                      {t.runNowBtn}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setProgramModalState({
+                                          open: true,
+                                          editing: prog,
+                                          defaultCategoryId: prog.categoryId,
+                                        })
+                                      }
+                                      aria-label={`${t.editBtn} ${displayName}`}
+                                      className="emboss-btn p-2 rounded-md text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100"
+                                    >
+                                      <Pencil
+                                        className="w-3.5 h-3.5"
+                                        aria-hidden="true"
+                                      />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleDeleteProgram(prog.id)
+                                      }
+                                      aria-label={`${t.deleteBtn} ${displayName}`}
+                                      className="emboss-btn p-2 rounded-md text-slate-600 hover:text-red-600 dark:text-slate-300 dark:hover:text-red-400"
+                                    >
+                                      <Trash2
+                                        className="w-3.5 h-3.5"
+                                        aria-hidden="true"
+                                      />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Table Footer Summary Bar */}
+                    <div className="zone-table-head px-4 py-3.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                      <div className="text-xs font-medium text-slate-600 dark:text-slate-300 tabular-nums">
+                        {visiblePrograms.length}{t.programsCountUnit} ·{' '}
+                        {t.selectedCountLabel}: {selectedPrograms.length}
+                        {t.programsCountUnit}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          startQueueRunner(selectedPrograms, false)
+                        }
+                        disabled={selectedPrograms.length === 0}
+                        className="emboss-btn-primary inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap tabular-nums"
+                      >
+                        <Play className="w-4 h-4" aria-hidden="true" />
+                        {t.installSelectedBtn} ({selectedPrograms.length})
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </section>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'structure' && (
+          <StructureView
+            lang={lang}
+            config={config}
+            onAddCategory={() =>
+              setCategoryModalState({ open: true, editing: null })
+            }
+            onEditCategory={(cat) =>
+              setCategoryModalState({ open: true, editing: cat })
+            }
+            onDeleteCategory={handleDeleteCategory}
+            onAddProgram={(catId) =>
+              setProgramModalState({
+                open: true,
+                editing: null,
+                defaultCategoryId: catId ?? 'all',
+              })
+            }
+            onEditProgram={(prog) =>
+              setProgramModalState({
+                open: true,
+                editing: prog,
+                defaultCategoryId: prog.categoryId,
+              })
+            }
+            onDeleteProgram={handleDeleteProgram}
+            onResetDefaults={handleResetDefaults}
+          />
+        )}
+
+        {activeTab === 'build' && (
+          <BuildExeView lang={lang} theme={theme} config={config} />
+        )}
+
+        {activeTab === 'help' && (
+          <HelpGuideView
+            lang={lang}
+            onGoToLauncher={() => setActiveTab('launcher')}
+            onGoToBuild={() => setActiveTab('build')}
+          />
+        )}
+      </main>
+
+      {/* Modals */}
+      {categoryModalState.open && (
+        <CategoryModal
+          lang={lang}
+          initialCategory={categoryModalState.editing}
+          nextOrder={categories.length + 1}
+          onSave={handleSaveCategory}
+          onClose={() => setCategoryModalState({ open: false, editing: null })}
+        />
+      )}
+
+      {programModalState.open && (
+        <ProgramModal
+          lang={lang}
+          categories={categories}
+          defaultCategoryId={programModalState.defaultCategoryId}
+          initialProgram={programModalState.editing}
+          onSave={handleSaveProgram}
+          onClose={() =>
+            setProgramModalState({
+              open: false,
+              editing: null,
+              defaultCategoryId: 'all',
+            })
+          }
+        />
+      )}
+
+      {installModal.open && (
+        <InstallRunnerModal
+          lang={lang}
+          isSingleLaunch={installModal.single}
+          queue={installModal.queue}
+          isRunning={installModal.isRunning}
+          onGoToBuild={() => {
+            setInstallModal((prev) => ({ ...prev, open: false }));
+            setActiveTab('build');
+          }}
+          onClose={() => setInstallModal((prev) => ({ ...prev, open: false }))}
+        />
+      )}
+    </div>
+  );
+}
