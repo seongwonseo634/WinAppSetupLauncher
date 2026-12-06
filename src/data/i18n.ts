@@ -130,6 +130,7 @@ export const UI_COPY: Record<
     installDelayWaiting: string;
     installDelaySingleNote: string;
     installRerunBtn: string;
+    installOverallProgressLabel: string;
     helpSysPrepBadge: string;
     helpSysPrepTitle: string;
     helpSysPrepDesc: string;
@@ -350,6 +351,7 @@ export const UI_COPY: Record<
     installDelaySingleNote:
       '2개 이상 일괄 설치 대기열을 실행할 때 항목 사이에 지연 시간이 적용됩니다.',
     installRerunBtn: '대기열 다시 실행',
+    installOverallProgressLabel: '프로그램 설치 진행률',
     helpSysPrepBadge: '시스템 준비',
     helpSysPrepTitle: '대규모 일괄 설치 전 Windows 시스템 복원 지점 생성',
     helpSysPrepDesc:
@@ -575,6 +577,7 @@ export const UI_COPY: Record<
     installDelaySingleNote:
       'Applies between consecutive items whenever 2 or more apps are queued.',
     installRerunBtn: 'Re-run Queue',
+    installOverallProgressLabel: 'Installation Progress',
     helpSysPrepBadge: 'SYSTEM PREPARATION',
     helpSysPrepTitle: 'Create a Windows System Restore Point Before Batch Installs',
     helpSysPrepDesc:

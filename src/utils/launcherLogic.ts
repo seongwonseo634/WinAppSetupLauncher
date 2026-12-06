@@ -297,6 +297,7 @@ export function buildInstallQueue(
       exePath,
       commandLine: `"${exePath}"${args}`,
       status: 'pending',
+      progress: 0,
     };
   });
 }

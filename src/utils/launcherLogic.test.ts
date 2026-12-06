@@ -148,6 +148,7 @@ test('buildInstallQueue builds full Windows paths including folder-packaged subp
     queueSilent[0].commandLine,
     '"D:\\Installers\\1. 브라우저\\ChromeSetup.exe" /silent /install'
   );
+  assert.equal(queueSilent[0].progress, 0);
 
   const queueDirect = buildInstallQueue(
     'D:\\Installers',
@@ -159,6 +160,7 @@ test('buildInstallQueue builds full Windows paths including folder-packaged subp
     queueDirect[0].commandLine,
     '"D:\\Installers\\1. 브라우저\\ChromeSetup.exe"'
   );
+  assert.equal(queueDirect[0].progress, 0);
 });
 
 test('portable & folder-packaged executable helpers normalize, score, and pick main launchers cleanly', () => {
@@ -349,6 +351,12 @@ test('Windows .EXE generator and ZIP archive builder produce valid outputs', () 
   assert.ok(cs.includes('OpenSystemPropertiesDialog'));
   assert.ok(cs.includes('SystemPropertiesProtection.exe'));
   assert.ok(cs.includes('sysdm.cpl'));
+  assert.ok(cs.includes('EmbossedProgressBar'));
+  assert.ok(cs.includes('InstallQueueEntry'));
+  assert.ok(cs.includes('InstallRunnerDialog'));
+  assert.ok(cs.includes('RunInstallQueueInModal'));
+  assert.ok(cs.includes('UpdateOverallProgressUi'));
+  assert.ok(cs.includes('public static ProcessStartInfo BuildInstallerStartInfo'));
   assert.ok(cs.includes('\\ud83c\\udf10')); // globe emoji encoded cleanly for csc.exe
   for (const keyEmoji of ['🌐', '⚙️', '🗂️', '🔍', '❓', '☀️', '🌙', '💾', '📦']) {
     assert.ok(EMOJI_PNG_BASE64[keyEmoji] && EMOJI_PNG_BASE64[keyEmoji].startsWith('iVBOR'));

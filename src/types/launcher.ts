@@ -44,6 +44,7 @@ export interface InstallQueueItem {
   exePath: string;
   commandLine: string;
   status: InstallStepStatus;
+  progress?: number;
 }
 
 export interface ScannedFileEntry {

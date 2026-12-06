@@ -36,7 +36,12 @@ export function InstallRunnerModal({
 }: InstallRunnerModalProps) {
   const t = UI_COPY[lang];
   const completedCount = queue.filter((q) => q.status === 'completed').length;
-  const pct = queue.length > 0 ? Math.round((completedCount / queue.length) * 100) : 0;
+  const totalProgressSum = queue.reduce((sum, item) => {
+    if (item.status === 'completed') return sum + 100;
+    if (item.status === 'running') return sum + (item.progress ?? 35);
+    return sum;
+  }, 0);
+  const pct = queue.length > 0 ? Math.round(totalProgressSum / queue.length) : 0;
   const isWaitingCooldown = isRunning && delayRemainingSec !== null && delayRemainingSec > 0;
 
   return (
@@ -70,7 +75,7 @@ export function InstallRunnerModal({
         </div>
 
         <div className="p-6 space-y-4 overflow-y-auto">
-          {/* Progress */}
+          {/* Overall Program Installation Progress Bar */}
           <div>
             <div className="flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-300 mb-2 tabular-nums">
               <span>
@@ -80,14 +85,26 @@ export function InstallRunnerModal({
                   ? t.installStatusRunning
                   : t.installAllDone}
               </span>
-              <span>
+              <span className="font-semibold">
                 {completedCount} / {queue.length} ({pct}%)
               </span>
             </div>
-            <div className="emboss-well h-2.5 rounded-full overflow-hidden">
+            <div
+              role="progressbar"
+              aria-label={t.installOverallProgressLabel}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={pct}
+              data-testid="overall-install-progressbar"
+              className="emboss-well h-3 rounded-full overflow-hidden p-0.5"
+            >
               <div
-                className="h-full bg-blue-600 transition-transform duration-300 origin-left"
-                style={{ transform: `scaleX(${pct / 100})` }}
+                className={`h-full rounded-full transition-[width] duration-300 ease-out ${
+                  pct >= 100
+                    ? 'bg-gradient-to-r from-emerald-500 to-teal-500'
+                    : 'bg-gradient-to-r from-blue-600 via-sky-500 to-cyan-400'
+                }`}
+                style={{ width: `${pct}%` }}
               />
             </div>
           </div>
@@ -173,45 +190,77 @@ export function InstallRunnerModal({
             )}
           </div>
 
-          {/* Queue List */}
+          {/* Queue List with Per-Program Progress Bars */}
           <div className="emboss-panel max-h-64 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800 rounded-lg">
-            {queue.map((item) => (
-              <div
-                key={item.programId}
-                className="px-4 py-3 flex items-start justify-between gap-4 zone-surface"
-              >
-                <div className="min-w-0">
-                  <div className="text-sm font-medium text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                    <span aria-hidden="true">{item.emoji}</span>
-                    <span>{lang === 'ko' ? item.nameKo : item.nameEn}</span>
-                  </div>
-                  <div className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                    {item.commandLine}
-                  </div>
-                </div>
+            {queue.map((item) => {
+              const itemPct =
+                item.status === 'completed'
+                  ? 100
+                  : item.status === 'running'
+                  ? item.progress ?? 40
+                  : 0;
+              return (
+                <div
+                  key={item.programId}
+                  data-queue-item-id={item.programId}
+                  className="px-4 py-3 space-y-2 zone-surface"
+                >
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                        <span aria-hidden="true">{item.emoji}</span>
+                        <span>{lang === 'ko' ? item.nameKo : item.nameEn}</span>
+                      </div>
+                      <div className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                        {item.commandLine}
+                      </div>
+                    </div>
 
-                <div className="flex items-center gap-1.5 shrink-0 text-xs font-medium">
-                  {item.status === 'pending' && (
-                    <span className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
-                      <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-                      {t.installStatusPending}
-                    </span>
-                  )}
-                  {item.status === 'running' && (
-                    <span className="inline-flex items-center gap-1.5 text-blue-600 dark:text-blue-400">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                      {t.installStatusRunning}
-                    </span>
-                  )}
-                  {item.status === 'completed' && (
-                    <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
-                      <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      {t.installStatusCompleted}
-                    </span>
-                  )}
+                    <div className="flex items-center gap-1.5 shrink-0 text-xs font-medium tabular-nums">
+                      {item.status === 'pending' && (
+                        <span className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
+                          <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                          {t.installStatusPending}
+                        </span>
+                      )}
+                      {item.status === 'running' && (
+                        <span className="inline-flex items-center gap-1.5 text-blue-600 dark:text-blue-400">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                          {t.installStatusRunning} ({itemPct}%)
+                        </span>
+                      )}
+                      {item.status === 'completed' && (
+                        <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
+                          <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          {t.installStatusCompleted}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Per-Program Installation Progress Bar */}
+                  <div
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={itemPct}
+                    data-testid={`item-progressbar-${item.programId}`}
+                    className="emboss-well h-1.5 rounded-full overflow-hidden"
+                  >
+                    <div
+                      className={`h-full rounded-full transition-[width] duration-200 ease-out ${
+                        item.status === 'completed'
+                          ? 'bg-emerald-500'
+                          : item.status === 'running'
+                          ? 'bg-gradient-to-r from-blue-600 to-cyan-400'
+                          : 'bg-transparent'
+                      }`}
+                      style={{ width: `${itemPct}%` }}
+                    />
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="emboss-panel zone-tint-amber rounded-lg p-3.5 text-xs leading-relaxed text-slate-800 dark:text-slate-200">

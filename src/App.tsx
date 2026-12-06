@@ -319,40 +319,54 @@ export default function App() {
         return;
       }
 
-      setInstallModal((prev) => ({
-        ...prev,
-        delayRemainingSec: null,
-        queue: prev.queue.map((item, idx) =>
-          idx === index ? { ...item, status: 'running' } : item
-        ),
-      }));
-
-      runnerTimerRef.current = window.setTimeout(() => {
-        const finishedId = initialQueue[index].programId;
-        setCompletedIds((prev) => {
-          const next = new Set(prev);
-          next.add(finishedId);
-          return next;
-        });
-
+      const updateActiveItemProgress = (pctVal: number) => {
         setInstallModal((prev) => ({
           ...prev,
+          delayRemainingSec: null,
           queue: prev.queue.map((item, idx) =>
-            idx === index ? { ...item, status: 'completed' } : item
+            idx === index ? { ...item, status: 'running', progress: pctVal } : item
           ),
         }));
+      };
 
-        const currentDelay = installDelayRef.current;
-        if (
-          shouldWaitBetweenInstalls(initialQueue.length, index, currentDelay)
-        ) {
-          waitBeforeNextInstall(currentDelay, index + 1);
-        } else {
+      updateActiveItemProgress(20);
+
+      runnerTimerRef.current = window.setTimeout(() => {
+        updateActiveItemProgress(58);
+
+        runnerTimerRef.current = window.setTimeout(() => {
+          updateActiveItemProgress(88);
+
           runnerTimerRef.current = window.setTimeout(() => {
-            stepInstall(index + 1);
-          }, 140);
-        }
-      }, 360);
+            const finishedId = initialQueue[index].programId;
+            setCompletedIds((prev) => {
+              const next = new Set(prev);
+              next.add(finishedId);
+              return next;
+            });
+
+            setInstallModal((prev) => ({
+              ...prev,
+              queue: prev.queue.map((item, idx) =>
+                idx === index
+                  ? { ...item, status: 'completed', progress: 100 }
+                  : item
+              ),
+            }));
+
+            const currentDelay = installDelayRef.current;
+            if (
+              shouldWaitBetweenInstalls(initialQueue.length, index, currentDelay)
+            ) {
+              waitBeforeNextInstall(currentDelay, index + 1);
+            } else {
+              runnerTimerRef.current = window.setTimeout(() => {
+                stepInstall(index + 1);
+              }, 140);
+            }
+          }, 180);
+        }, 180);
+      }, 180);
     };
 
     stepInstall(0);
