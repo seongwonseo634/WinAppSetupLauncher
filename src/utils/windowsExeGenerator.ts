@@ -1736,7 +1736,7 @@ ${emojiInitLines}
         private static readonly string[] GenericEntryNames = new string[] { "setup", "set-up", "install", "installer", "autorun", "autoplay", "launcher", "start", "run", "portable" };
         private static readonly string[] AvoidFileTokens = new string[] { "unins", "uninstall", "uninst", "cleanup", "crashreport", "crashpad", "updater", "vcredist", "dotnet", "dxsetup", "webview", "redist" };
         private static readonly string[] AvoidSubdirTokens = new string[] { "\\\\packages\\\\", "\\\\resources\\\\", "\\\\redist\\\\", "\\\\support\\\\", "\\\\3rdparty\\\\", "\\\\common\\\\", "\\\\runtime\\\\", "\\\\prereq\\\\" };
-        private static readonly string[] NoiseHintTokens = new string[] { "setup", "install", "installer", "portable", "exe", "msi", "bat", "cmd", "x64", "x86", "win64", "win32", "the", "and", "for" };
+        private static readonly string[] NoiseHintTokens = new string[] { "setup", "install", "installer", "portable", "exe", "msi", "bat", "cmd", "x64", "x86", "win64", "win32", "the", "and", "for", "app", "tool", "pc", "2d", "3d", "ver", "rev" };
 
         private readonly Font EmojiFont = new Font("Segoe UI Emoji", 13.5f, FontStyle.Regular);
         private readonly Font BoldUiFont = new Font("Malgun Gothic", 9.5f, FontStyle.Bold);
@@ -2546,8 +2546,10 @@ ${progInitLines}
                 var cat3 = Categories.FirstOrDefault(c => c.Id == prog.CategoryId);
                 string shownRel = NormalizeRelPath(prog.ExeName);
                 string resolvedFull = null;
+                bool isExeResolved = false;
                 if (ResolvedPathCache.TryGetValue(prog.Id, out resolvedFull) && !string.IsNullOrEmpty(resolvedFull))
                 {
+                    isExeResolved = true;
                     string catDirFound = cat3 != null ? FindCategoryDirInAnyRoot(cat3) : null;
                     if (!string.IsNullOrEmpty(catDirFound) && resolvedFull.StartsWith(catDirFound, StringComparison.OrdinalIgnoreCase))
                     {
@@ -2561,7 +2563,8 @@ ${progInitLines}
                 string subPath = (cat3 != null ? cat3.FolderName + "\\\\" : "") + shownRel;
                 Rectangle exeRect = new Rectangle(e.CellBounds.Left + 10, e.CellBounds.Top + 10, Math.Max(20, e.CellBounds.Width - 16), 20);
                 Rectangle subRect = new Rectangle(e.CellBounds.Left + 10, e.CellBounds.Top + 32, Math.Max(20, e.CellBounds.Width - 16), 18);
-                TextRenderer.DrawText(e.Graphics, shownRel, isExeHover ? ExeHoverFont : BoldUiFont, exeRect, isExeHover ? Palette.AccentBlue : Palette.AccentEmerald, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                Color exeFgColor = isExeHover ? Palette.AccentBlue : (isExeResolved ? Palette.AccentEmerald : Palette.FgSecondary);
+                TextRenderer.DrawText(e.Graphics, shownRel, isExeHover ? ExeHoverFont : BoldUiFont, exeRect, exeFgColor, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                 TextRenderer.DrawText(e.Graphics, subPath, SubUiFont, subRect, Palette.FgSecondary, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
             else if (e.ColumnIndex == 4)
@@ -3246,6 +3249,7 @@ ${progInitLines}
             {
                 if (tokLeaf == kwItem) candScore += 450;
                 else if (kwItem.Length >= 3 && tokLeaf.Length >= 3 && (tokLeaf.Contains(kwItem) || kwItem.Contains(tokLeaf))) candScore += 320;
+                else if (kwItem.Length == 2 && tokLeaf.StartsWith(kwItem)) candScore += 320;
             }
 
             if (IsGenericEntryName(lowerLeaf))
@@ -3262,6 +3266,62 @@ ${progInitLines}
             else candScore += 25;
 
             return candScore;
+        }
+
+        private static bool MatchesProgramIdentity(string fullFilePath, string baseSearchDir, List<string> keywords, string targetStem, bool isGenericTarget)
+        {
+            string idRelSub = GetRelativeSubPath(baseSearchDir, fullFilePath);
+            string idLowerRel = "\\\\" + idRelSub.ToLowerInvariant();
+            string idLeafNoExt = Path.GetFileNameWithoutExtension(fullFilePath) ?? "";
+            string idLowerLeaf = idLeafNoExt.ToLowerInvariant();
+            string idTokLeaf = NormalizeToken(idLeafNoExt);
+
+            string idAllKw = string.Join(" ", keywords.ToArray());
+            foreach (string idAvoidTok in AvoidFileTokens)
+            {
+                if (idLowerLeaf.Contains(idAvoidTok) && !idAllKw.Contains(idAvoidTok)) return false;
+            }
+            foreach (string idAvoidSeg in AvoidSubdirTokens)
+            {
+                if (idLowerRel.Contains(idAvoidSeg)) return false;
+            }
+
+            string idNormTargetStem = NormalizeToken(targetStem);
+            if (!isGenericTarget && !string.IsNullOrEmpty(idNormTargetStem))
+            {
+                if (idTokLeaf == idNormTargetStem) return true;
+                if (idNormTargetStem.Length >= 3 && idTokLeaf.Length >= 3 && (idTokLeaf.Contains(idNormTargetStem) || idNormTargetStem.Contains(idTokLeaf))) return true;
+                if (idNormTargetStem.Length == 2 && idTokLeaf.StartsWith(idNormTargetStem)) return true;
+            }
+
+            foreach (string idKw in keywords)
+            {
+                if (idTokLeaf == idKw) return true;
+                if (idKw.Length >= 3 && idTokLeaf.Length >= 3 && (idTokLeaf.Contains(idKw) || idKw.Contains(idTokLeaf))) return true;
+                if (idKw.Length == 2 && idTokLeaf.StartsWith(idKw)) return true;
+            }
+
+            string[] idSegments = idRelSub.Split(new char[] { '\\\\' }, StringSplitOptions.RemoveEmptyEntries);
+            if (idSegments.Length >= 2)
+            {
+                string idFolderTok = NormalizeToken(idSegments[0]);
+                if (!string.IsNullOrEmpty(idFolderTok))
+                {
+                    if (!isGenericTarget && !string.IsNullOrEmpty(idNormTargetStem))
+                    {
+                        if (idFolderTok == idNormTargetStem) return true;
+                        if (idNormTargetStem.Length >= 3 && idFolderTok.Length >= 3 && (idFolderTok.Contains(idNormTargetStem) || idNormTargetStem.Contains(idFolderTok))) return true;
+                    }
+                    foreach (string idFolderKw in keywords)
+                    {
+                        if (idFolderTok == idFolderKw) return true;
+                        if (idFolderKw.Length >= 3 && idFolderTok.Length >= 3 && (idFolderTok.Contains(idFolderKw) || idFolderKw.Contains(idFolderTok))) return true;
+                        if (idFolderKw.Length == 2 && idFolderTok.StartsWith(idFolderKw)) return true;
+                    }
+                }
+            }
+
+            return false;
         }
 
         private static string PickBestExecutable(string folderPath, List<string> keywords, string targetStem, int maxDepth)
@@ -3428,7 +3488,7 @@ ${progInitLines}
                             bool kwSubMatch = false;
                             foreach (string kwCheck in kws)
                             {
-                                if (appSubTok == kwCheck || (kwCheck.Length >= 3 && appSubTok.Length >= 3 && (appSubTok.Contains(kwCheck) || kwCheck.Contains(appSubTok))))
+                                if (appSubTok == kwCheck || (kwCheck.Length >= 3 && appSubTok.Length >= 3 && (appSubTok.Contains(kwCheck) || kwCheck.Contains(appSubTok))) || (kwCheck.Length == 2 && appSubTok.StartsWith(kwCheck)))
                                 {
                                     kwSubMatch = true;
                                     break;
@@ -3464,6 +3524,24 @@ ${progInitLines}
                     int bestCatScore = 0;
                     foreach (string catCand in allCatFiles)
                     {
+                        if (!MatchesProgramIdentity(catCand, catFolderDir, kws, targetStem, isGenericTarget)) continue;
+                        string catCandRel = GetRelativeSubPath(catFolderDir, catCand);
+                        string catCandLeaf = Path.GetFileName(catCand);
+                        bool claimByOther = false;
+                        foreach (var claimProg in Programs)
+                        {
+                            if (claimProg.Id == p.Id || claimProg.CategoryId != p.CategoryId) continue;
+                            string claimRel = NormalizeRelPath(claimProg.ExeName);
+                            if (string.IsNullOrEmpty(claimRel)) continue;
+                            if (catCandRel.Equals(claimRel, StringComparison.OrdinalIgnoreCase) ||
+                                (!IsGenericEntryName(Path.GetFileNameWithoutExtension(claimRel)) && Path.GetFileName(claimRel).Equals(catCandLeaf, StringComparison.OrdinalIgnoreCase)))
+                            {
+                                claimByOther = true;
+                                break;
+                            }
+                        }
+                        if (claimByOther) continue;
+
                         int catCandScore = ScoreExeCandidate(catCand, catFolderDir, kws, isGenericTarget ? "" : targetStem);
                         if (catCandScore >= 300 && catCandScore > bestCatScore)
                         {
@@ -3979,7 +4057,18 @@ function Resolve-WinAppExe($Prog, $Cat) {
     $rawExe = if ($Prog.exeName) { $Prog.exeName.Trim().Replace('/', '\\').Trim('\\') } else { "" }
     $catDir = if ($Cat) { Join-Path $InstallersRoot $Cat.folderName } else { $InstallersRoot }
     $stem = if ($rawExe) { [System.IO.Path]::GetFileNameWithoutExtension([System.IO.Path]::GetFileName($rawExe)) } else { "" }
-    $kws = @($Prog.nameKo, $Prog.nameEn, $stem) | ForEach-Object { Normalize-Token $_ } | Where-Object { $_.Length -ge 2 }
+    $noiseSet = @('setup', 'install', 'installer', 'portable', 'exe', 'msi', 'bat', 'cmd', 'x64', 'x86', 'win64', 'win32', 'the', 'and', 'for', 'app', 'tool', 'pc', '2d', '3d')
+    $kwRawList = New-Object System.Collections.Generic.List[string]
+    foreach ($srcText in @($Prog.nameKo, $Prog.nameEn, $stem)) {
+        if ([string]::IsNullOrWhiteSpace($srcText)) { continue }
+        $wholeNorm = Normalize-Token $srcText
+        if ($wholeNorm.Length -ge 2 -and ($noiseSet -notcontains $wholeNorm) -and (-not $kwRawList.Contains($wholeNorm))) { $kwRawList.Add($wholeNorm) }
+        foreach ($piece in ($srcText -split '[\\s_\\-\\(\\)\\[\\]\\.,/\\\\]+')) {
+            $pNorm = Normalize-Token $piece
+            if ($pNorm.Length -ge 2 -and ($noiseSet -notcontains $pNorm) -and (-not $kwRawList.Contains($pNorm))) { $kwRawList.Add($pNorm) }
+        }
+    }
+    $kws = $kwRawList.ToArray()
 
     if ($rawExe) {
         $direct = Join-Path $catDir $rawExe
@@ -3994,7 +4083,7 @@ function Resolve-WinAppExe($Prog, $Cat) {
         foreach ($sd in $subDirs) {
             $sdTok = Normalize-Token $sd.Name
             foreach ($kw in $kws) {
-                if ($sdTok -eq $kw -or ($kw.Length -ge 3 -and $sdTok.Length -ge 3 -and ($sdTok.Contains($kw) -or $kw.Contains($sdTok)))) {
+                if ($sdTok -eq $kw -or ($kw.Length -ge 3 -and $sdTok.Length -ge 3 -and ($sdTok.Contains($kw) -or $kw.Contains($sdTok))) -or ($kw.Length -eq 2 -and $sdTok.StartsWith($kw))) {
                     $pickedSub = Pick-BestExeInFolder $sd.FullName $kws
                     if ($pickedSub) { return $pickedSub }
                 }
@@ -4012,7 +4101,7 @@ function Resolve-WinAppExe($Prog, $Cat) {
         foreach ($cf in $matchedCatFiles) {
             $cfTok = Normalize-Token $cf.BaseName
             foreach ($kw in $kws) {
-                if ($cfTok -eq $kw -or ($kw.Length -ge 3 -and $cfTok.Length -ge 3 -and ($cfTok.Contains($kw) -or $kw.Contains($cfTok)))) {
+                if ($cfTok -eq $kw -or ($kw.Length -ge 3 -and $cfTok.Length -ge 3 -and ($cfTok.Contains($kw) -or $kw.Contains($cfTok))) -or ($kw.Length -eq 2 -and $cfTok.StartsWith($kw))) {
                     return $cf.FullName
                 }
             }

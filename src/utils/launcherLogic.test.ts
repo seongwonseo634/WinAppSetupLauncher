@@ -187,6 +187,12 @@ test('portable & folder-packaged executable helpers normalize, score, and pick m
     extractProgramHints(['FastStone Capture Portable'])
   );
   assert.equal(pickedPortable, 'FSCapture.exe');
+  const picked7z = pickBestExecutableFromList(
+    ['unicorn-https-setup.exe', '7z2606-x64.exe'],
+    extractProgramHints(['7-Zip (7z)', '7z-x64.exe'])
+  );
+  assert.equal(picked7z, '7z2606-x64.exe');
+
   assert.ok(
     scoreExecutableCandidate('Set-up.exe', psHints) >
       scoreExecutableCandidate('redist\\vcredist_x64.exe', psHints)
@@ -357,6 +363,9 @@ test('Windows .EXE generator and ZIP archive builder produce valid outputs', () 
   assert.ok(cs.includes('RunInstallQueueInModal'));
   assert.ok(cs.includes('UpdateOverallProgressUi'));
   assert.ok(cs.includes('public static ProcessStartInfo BuildInstallerStartInfo'));
+  assert.ok(cs.includes('MatchesProgramIdentity'));
+  assert.ok(cs.includes('claimByOther'));
+  assert.ok(cs.includes('isExeResolved'));
   assert.ok(cs.includes('\\ud83c\\udf10')); // globe emoji encoded cleanly for csc.exe
   for (const keyEmoji of ['🌐', '⚙️', '🗂️', '🔍', '❓', '☀️', '🌙', '💾', '📦']) {
     assert.ok(EMOJI_PNG_BASE64[keyEmoji] && EMOJI_PNG_BASE64[keyEmoji].startsWith('iVBOR'));

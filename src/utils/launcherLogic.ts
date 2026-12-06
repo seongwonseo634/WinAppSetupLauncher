@@ -211,6 +211,8 @@ export function scoreExecutableCandidate(
       (tokenStem.includes(hint) || hint.includes(tokenStem))
     ) {
       score += 320;
+    } else if (hint.length === 2 && tokenStem.startsWith(hint)) {
+      score += 320;
     }
   }
 
