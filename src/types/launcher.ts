@@ -26,6 +26,8 @@ export interface ProgramItem {
   descriptionKo: string;
   descriptionEn: string;
   checked: boolean;
+  useFileIcon?: boolean;
+  isAutoScanned?: boolean;
 }
 
 export interface LauncherConfig {

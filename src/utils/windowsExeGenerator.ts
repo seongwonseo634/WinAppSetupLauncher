@@ -123,7 +123,7 @@ export function generateWinFormsCSharpCode(
   const progInitLines = config.programs
     .map(
       (p) =>
-        `            Programs.Add(new ProgramDef { Id = "${escapeCSharp(p.id)}", CategoryId = "${escapeCSharp(p.categoryId)}", Emoji = "${escapeCSharp(p.emoji || '⚙️')}", NameKo = "${escapeCSharp(p.nameKo)}", NameEn = "${escapeCSharp(p.nameEn)}", ExeName = "${escapeCSharp(p.exeName)}", SilentArgs = "${escapeCSharp(p.silentArgs)}", DescriptionKo = "${escapeCSharp(p.descriptionKo)}", DescriptionEn = "${escapeCSharp(p.descriptionEn)}", Checked = ${p.checked ? 'true' : 'false'} });`
+        `            Programs.Add(new ProgramDef { Id = "${escapeCSharp(p.id)}", CategoryId = "${escapeCSharp(p.categoryId)}", Emoji = "${escapeCSharp(p.emoji || '⚙️')}", NameKo = "${escapeCSharp(p.nameKo)}", NameEn = "${escapeCSharp(p.nameEn)}", ExeName = "${escapeCSharp(p.exeName)}", SilentArgs = "${escapeCSharp(p.silentArgs)}", DescriptionKo = "${escapeCSharp(p.descriptionKo)}", DescriptionEn = "${escapeCSharp(p.descriptionEn)}", Checked = ${p.checked ? 'true' : 'false'}, UseFileIcon = ${p.useFileIcon ? 'true' : 'false'}, IsAutoScanned = ${p.isAutoScanned ? 'true' : 'false'} });`
     )
     .join('\r\n');
 
@@ -141,6 +141,7 @@ using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
@@ -172,6 +173,8 @@ namespace WinAppSetupLauncher
         public string DescriptionKo { get; set; }
         public string DescriptionEn { get; set; }
         public bool Checked { get; set; }
+        public bool UseFileIcon { get; set; }
+        public bool IsAutoScanned { get; set; }
     }
 
     public class ConfigPayload
@@ -414,6 +417,10 @@ ${emojiInitLines}
                 {
                     RawSprites.TryGetValue(normalized, out b64);
                 }
+                if (string.IsNullOrEmpty(b64) && !emoji.EndsWith("\\ufe0f"))
+                {
+                    RawSprites.TryGetValue(emoji + "\\ufe0f", out b64);
+                }
                 if (string.IsNullOrEmpty(b64)) return null;
 
                 try
@@ -466,6 +473,108 @@ ${emojiInitLines}
         }
     }
 
+    public static class FileIconStore
+    {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct SHFILEINFO
+        {
+            public IntPtr hIcon;
+            public int iIcon;
+            public uint dwAttributes;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+            public string szDisplayName;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)]
+            public string szTypeName;
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr SHGetFileInfo(string pszPath, uint dwFileAttributes, ref SHFILEINFO psfi, uint cbFileInfo, uint uFlags);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool DestroyIcon(IntPtr hIcon);
+
+        private const uint SHGFI_ICON = 0x000000100;
+        private const uint SHGFI_LARGEICON = 0x000000000;
+
+        private static readonly object FiSyncLock = new object();
+        private static readonly Dictionary<string, Image> FiCache = new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
+
+        public static Image GetFileIcon(string fullPath)
+        {
+            if (string.IsNullOrEmpty(fullPath)) return null;
+            string fiTrimPath = fullPath.Trim();
+            if (!File.Exists(fiTrimPath)) return null;
+
+            lock (FiSyncLock)
+            {
+                Image fiCached;
+                if (FiCache.TryGetValue(fiTrimPath, out fiCached))
+                {
+                    return fiCached;
+                }
+
+                Bitmap fiBmp = null;
+                try
+                {
+                    var shfi = new SHFILEINFO();
+                    IntPtr fiRes = SHGetFileInfo(fiTrimPath, 0, ref shfi, (uint)Marshal.SizeOf(typeof(SHFILEINFO)), SHGFI_ICON | SHGFI_LARGEICON);
+                    if (fiRes != IntPtr.Zero && shfi.hIcon != IntPtr.Zero)
+                    {
+                        try
+                        {
+                            using (Icon tmpShellIco = Icon.FromHandle(shfi.hIcon))
+                            {
+                                fiBmp = new Bitmap(tmpShellIco.ToBitmap());
+                            }
+                        }
+                        finally
+                        {
+                            DestroyIcon(shfi.hIcon);
+                        }
+                    }
+                    else if (shfi.hIcon != IntPtr.Zero)
+                    {
+                        DestroyIcon(shfi.hIcon);
+                    }
+                }
+                catch { }
+
+                if (fiBmp == null)
+                {
+                    try
+                    {
+                        using (Icon assocIco = Icon.ExtractAssociatedIcon(fiTrimPath))
+                        {
+                            if (assocIco != null)
+                            {
+                                fiBmp = new Bitmap(assocIco.ToBitmap());
+                            }
+                        }
+                    }
+                    catch { }
+                }
+
+                FiCache[fiTrimPath] = fiBmp;
+                return fiBmp;
+            }
+        }
+
+        public static void DrawImageFit(Graphics g, Image img, Rectangle bounds)
+        {
+            if (g == null || img == null || bounds.Width < 2 || bounds.Height < 2) return;
+            var fiPrevInterp = g.InterpolationMode;
+            var fiPrevComp = g.CompositingQuality;
+            var fiPrevOffset = g.PixelOffsetMode;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.CompositingQuality = CompositingQuality.HighQuality;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.DrawImage(img, bounds);
+            g.InterpolationMode = fiPrevInterp;
+            g.CompositingQuality = fiPrevComp;
+            g.PixelOffsetMode = fiPrevOffset;
+        }
+    }
+
     public class EmbossedPanel : Panel
     {
         public ThemePalette Palette;
@@ -477,6 +586,7 @@ ${emojiInitLines}
         public bool EnableHover = true;
         public int Radius = 10;
         public string IconEmoji = "";
+        public Image IconBitmap;
         public int IconSize = 26;
         public string LeadingEmoji = "";
 
@@ -641,7 +751,13 @@ ${emojiInitLines}
                 }
             }
 
-            if (!string.IsNullOrEmpty(IconEmoji))
+            if (IconBitmap != null)
+            {
+                int bmpPx = Math.Max(12, Math.Min(IconSize + 2, Math.Min(rect.Width - 6, rect.Height - 6)));
+                Rectangle centerBmpRect = new Rectangle(rect.Left + (rect.Width - bmpPx) / 2, rect.Top + (rect.Height - bmpPx) / 2, bmpPx, bmpPx);
+                FileIconStore.DrawImageFit(e.Graphics, IconBitmap, centerBmpRect);
+            }
+            else if (!string.IsNullOrEmpty(IconEmoji))
             {
                 int iconPx = Math.Max(12, Math.Min(IconSize, Math.Min(rect.Width - 6, rect.Height - 6)));
                 Rectangle centerIconRect = new Rectangle(rect.Left + (rect.Width - iconPx) / 2, rect.Top + (rect.Height - iconPx) / 2, iconPx, iconPx);
@@ -666,6 +782,7 @@ ${emojiInitLines}
         public bool AlignLeftText;
         public int Radius = 8;
         public bool IsDropTarget;
+        public bool IsSelected;
         public DialogResult DialogResult { get; set; }
 
         private bool IsHovered;
@@ -870,12 +987,36 @@ ${emojiInitLines}
                 borderCol = IsDropTarget ? Palette.AccentBlue : ((IsHovered && Enabled) ? Palette.HoverBorder : Palette.BorderSoft);
                 if (IsDropTarget || (IsHovered && Enabled)) fgCol = Palette.AccentBlue;
             }
+            else if (Variant == 7)
+            {
+                bool dngDark = (Palette.Canvas.R < 100);
+                topCol = (IsHovered && Enabled)
+                    ? (dngDark ? Color.FromArgb(90, 29, 44) : Color.FromArgb(254, 226, 226))
+                    : (dngDark ? Color.FromArgb(56, 22, 33) : Color.FromArgb(255, 241, 242));
+                botCol = (IsHovered && Enabled)
+                    ? (dngDark ? Color.FromArgb(68, 20, 34) : Color.FromArgb(254, 205, 211))
+                    : (dngDark ? Color.FromArgb(40, 16, 26) : Color.FromArgb(254, 226, 226));
+                borderCol = (IsHovered && Enabled)
+                    ? Color.FromArgb(248, 113, 113)
+                    : (dngDark ? Color.FromArgb(159, 58, 76) : Color.FromArgb(252, 165, 165));
+                fgCol = dngDark ? Color.FromArgb(252, 165, 165) : Color.FromArgb(220, 38, 38);
+            }
             else if (IsHovered && Enabled)
             {
                 topCol = Palette.BtnHoverTop;
                 botCol = Palette.BtnHoverBottom;
                 borderCol = Palette.HoverBorder;
                 fgCol = Palette.AccentBlue;
+            }
+
+            if (IsSelected && Variant == 0)
+            {
+                borderCol = Palette.AccentBlue;
+                if (!IsHovered)
+                {
+                    topCol = Palette.TintSky;
+                    botCol = Palette.BtnBottom;
+                }
             }
 
             if (!Enabled)
@@ -906,7 +1047,7 @@ ${emojiInitLines}
                     pevent.Graphics.FillPath(grad, path);
                 }
 
-                using (var borderPen = new Pen(borderCol, (IsDropTarget || (IsHovered && Enabled)) ? 1.5f : 1f))
+                using (var borderPen = new Pen(borderCol, (IsDropTarget || IsSelected || (IsHovered && Enabled)) ? 1.8f : 1f))
                 {
                     pevent.Graphics.DrawPath(borderPen, path);
                 }
@@ -965,27 +1106,35 @@ ${emojiInitLines}
                 if (!string.IsNullOrEmpty(IconEmoji))
                 {
                     int centerEmSz = Math.Max(12, Math.Min(IconSize, rect.Height - 10));
-                    Size measuredSz = TextRenderer.MeasureText(
-                        pevent.Graphics,
-                        Text ?? "",
-                        Font,
-                        new Size(Math.Max(10, rect.Width - 8), rect.Height),
-                        TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine
-                    );
-                    int gapPx = string.IsNullOrEmpty(Text) ? 0 : 2;
-                    int totalContentW = Math.Min(rect.Width - 8, centerEmSz + gapPx + measuredSz.Width);
-                    int startX = rect.X + Math.Max(4, (rect.Width - totalContentW) / 2);
-                    Rectangle centerEmRect = new Rectangle(startX, yOffset + (rect.Height - centerEmSz) / 2, centerEmSz, centerEmSz);
-                    ColorEmojiStore.DrawEmoji(pevent.Graphics, IconEmoji, centerEmRect, Font, fgCol);
-                    Rectangle iconTextRect = new Rectangle(startX + centerEmSz + gapPx, yOffset, Math.Max(10, rect.Right - (startX + centerEmSz + gapPx) - 2), rect.Height);
-                    TextRenderer.DrawText(
-                        pevent.Graphics,
-                        Text,
-                        Font,
-                        iconTextRect,
-                        fgCol,
-                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix
-                    );
+                    if (string.IsNullOrEmpty(Text))
+                    {
+                        Rectangle iconOnlyRect = new Rectangle(rect.X + (rect.Width - centerEmSz) / 2, yOffset + (rect.Height - centerEmSz) / 2, centerEmSz, centerEmSz);
+                        ColorEmojiStore.DrawEmoji(pevent.Graphics, IconEmoji, iconOnlyRect, Font, fgCol);
+                    }
+                    else
+                    {
+                        Size measuredSz = TextRenderer.MeasureText(
+                            pevent.Graphics,
+                            Text,
+                            Font,
+                            new Size(Math.Max(10, rect.Width - 8), rect.Height),
+                            TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine
+                        );
+                        int gapPx = 2;
+                        int totalContentW = Math.Min(rect.Width - 8, centerEmSz + gapPx + measuredSz.Width);
+                        int startX = rect.X + Math.Max(4, (rect.Width - totalContentW) / 2);
+                        Rectangle centerEmRect = new Rectangle(startX, yOffset + (rect.Height - centerEmSz) / 2, centerEmSz, centerEmSz);
+                        ColorEmojiStore.DrawEmoji(pevent.Graphics, IconEmoji, centerEmRect, Font, fgCol);
+                        Rectangle iconTextRect = new Rectangle(startX + centerEmSz + gapPx, yOffset, Math.Max(10, rect.Right - (startX + centerEmSz + gapPx) - 2), rect.Height);
+                        TextRenderer.DrawText(
+                            pevent.Graphics,
+                            Text,
+                            Font,
+                            iconTextRect,
+                            fgCol,
+                            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix
+                        );
+                    }
                 }
                 else
                 {
@@ -1142,6 +1291,7 @@ ${emojiInitLines}
         public string DisplayName { get; set; }
         public string CommandLine { get; set; }
         public string Emoji { get; set; }
+        public Image IconBitmap { get; set; }
         public string Status { get; set; }
         public int ProgressPercent { get; set; }
     }
@@ -1247,11 +1397,18 @@ ${emojiInitLines}
                 {
                     e.Graphics.DrawLine(dlgTopSep, 0, DlgHeaderPanel.ClientRectangle.Height - 1, DlgHeaderPanel.ClientRectangle.Width, DlgHeaderPanel.ClientRectangle.Height - 1);
                 }
-                string dlgHeroEm = IsSingleLaunch
-                    ? (Entries.Count > 0 && !string.IsNullOrEmpty(Entries[0].Emoji) ? Entries[0].Emoji : "\\u2699\\ufe0f")
-                    : "\\ud83d\\udce6";
                 Rectangle dlgHeroEmojiRect = new Rectangle(18, 19, 26, 26);
-                ColorEmojiStore.DrawEmoji(e.Graphics, dlgHeroEm, dlgHeroEmojiRect, DlgEmojiFont, DlgPalette.AccentBlue);
+                if (IsSingleLaunch && Entries.Count > 0 && Entries[0].IconBitmap != null)
+                {
+                    FileIconStore.DrawImageFit(e.Graphics, Entries[0].IconBitmap, dlgHeroEmojiRect);
+                }
+                else
+                {
+                    string dlgHeroEm = IsSingleLaunch
+                        ? (Entries.Count > 0 && !string.IsNullOrEmpty(Entries[0].Emoji) ? Entries[0].Emoji : "\\u2699\\ufe0f")
+                        : "\\ud83d\\udce6";
+                    ColorEmojiStore.DrawEmoji(e.Graphics, dlgHeroEm, dlgHeroEmojiRect, DlgEmojiFont, DlgPalette.AccentBlue);
+                }
             };
 
             DlgHeaderTitle = new Label
@@ -1375,6 +1532,7 @@ ${emojiInitLines}
                     ZoneColor = DlgPalette.IconTileBg,
                     CustomBorder = DlgPalette.IconTileBorder,
                     IconEmoji = string.IsNullOrEmpty(entryItem.Emoji) ? "\\u2699\\ufe0f" : entryItem.Emoji,
+                    IconBitmap = entryItem.IconBitmap,
                     IconSize = 20
                 };
                 var rowNameLbl = new Label
@@ -1688,8 +1846,7 @@ ${emojiInitLines}
         private EmbossedButton PresetRelBtn;
         private EmbossedButton BrowseBtn;
         private EmbossedButton ScanBtn;
-        private EmbossedButton AddFolderBtn;
-        private EmbossedButton AddProgBtn;
+        private EmbossedButton ScanProgBtn;
         private EmbossedButton LangBtn;
         private EmbossedButton ThemeBtn;
 
@@ -1727,6 +1884,7 @@ ${emojiInitLines}
 
         private int HoveredRowIndex = -1;
         private int HoveredColIndex = -1;
+        private int HoveredActionSub = -1; // -1: none, 0: run, 1: edit, 2: delete
         private string DragSourceProgId = null;
         private Point DragStartMousePos = Point.Empty;
         private int DragTargetRowIndex = -1;
@@ -1734,9 +1892,9 @@ ${emojiInitLines}
         private readonly Dictionary<string, string> ResolvedPathCache = new Dictionary<string, string>(StringComparer.Ordinal);
         private static readonly string[] ValidExeExtensions = new string[] { ".exe", ".msi", ".bat", ".cmd" };
         private static readonly string[] GenericEntryNames = new string[] { "setup", "set-up", "install", "installer", "autorun", "autoplay", "launcher", "start", "run", "portable" };
-        private static readonly string[] AvoidFileTokens = new string[] { "unins", "uninstall", "uninst", "cleanup", "crashreport", "crashpad", "updater", "vcredist", "dotnet", "dxsetup", "webview", "redist" };
+        private static readonly string[] AvoidFileTokens = new string[] { "cleanup", "crashreport", "crashpad", "updater", "vcredist", "dotnet", "dxsetup", "webview", "redist" };
         private static readonly string[] AvoidSubdirTokens = new string[] { "\\\\packages\\\\", "\\\\resources\\\\", "\\\\redist\\\\", "\\\\support\\\\", "\\\\3rdparty\\\\", "\\\\common\\\\", "\\\\runtime\\\\", "\\\\prereq\\\\" };
-        private static readonly string[] NoiseHintTokens = new string[] { "setup", "install", "installer", "portable", "exe", "msi", "bat", "cmd", "x64", "x86", "win64", "win32", "the", "and", "for", "app", "tool", "pc", "2d", "3d", "ver", "rev" };
+        private static readonly string[] NoiseHintTokens = new string[] { "setup", "install", "installer", "portable", "launcher", "autorun", "autoplay", "exe", "msi", "bat", "cmd", "x64", "x86", "win64", "win32", "64", "32", "the", "and", "for", "app", "apps", "tool", "tools", "pc", "2d", "3d", "ver", "rev", "pro", "plus", "free", "home", "suite", "pack", "ltsc", "enterprise", "standard", "viewer", "reader", "editor", "player", "designer", "browser", "driver", "drivers", "capture", "image", "video", "audio", "sound", "workstation", "blocker", "https", "google", "microsoft", "adobe", "oracle", "autodesk", "naver", "faststone", "뷰어", "편집기", "설치", "파일" };
 
         private readonly Font EmojiFont = new Font("Segoe UI Emoji", 13.5f, FontStyle.Regular);
         private readonly Font BoldUiFont = new Font("Malgun Gothic", 9.5f, FontStyle.Bold);
@@ -1930,11 +2088,8 @@ ${progInitLines}
             ScanBtn = new EmbossedButton { Left = 570, Top = 11, Width = 90, Height = 32, Radius = 8, Variant = 4, Font = BoldUiFont };
             ScanBtn.Click += (s, e) => ScanDiskFolders(false);
 
-            AddFolderBtn = new EmbossedButton { Left = 666, Top = 11, Width = 92, Height = 32, Radius = 8 };
-            AddFolderBtn.Click += (s, e) => PromptAddCategory();
-
-            AddProgBtn = new EmbossedButton { Left = 764, Top = 11, Width = 94, Height = 32, Radius = 8 };
-            AddProgBtn.Click += (s, e) => PromptAddProgram();
+            ScanProgBtn = new EmbossedButton { Left = 666, Top = 11, Width = 124, Height = 32, Radius = 8, Variant = 1, IconEmoji = "\\ud83d\\udd0d", IconSize = 14, Font = BoldUiFont };
+            ScanProgBtn.Click += (s, e) => ScanProgramsInRoot();
 
             LangBtn = new EmbossedButton { Left = 1052, Top = 11, Width = 104, Height = 32, Radius = 8 };
             LangBtn.Click += (s, e) =>
@@ -1961,7 +2116,7 @@ ${progInitLines}
             ToolbarPanel.Controls.AddRange(new Control[]
             {
                 PathLabel, PathWell, PresetDBtn, PresetPeBtn, PresetRelBtn,
-                BrowseBtn, ScanBtn, AddFolderBtn, AddProgBtn, LangBtn, ThemeBtn
+                BrowseBtn, ScanBtn, ScanProgBtn, LangBtn, ThemeBtn
             });
 
             // Footer Zone
@@ -2110,9 +2265,22 @@ ${progInitLines}
             {
                 int prevRow = HoveredRowIndex;
                 int prevCol = HoveredColIndex;
+                int prevSub = HoveredActionSub;
                 HoveredRowIndex = e.RowIndex;
                 HoveredColIndex = e.ColumnIndex;
-                ProgramGrid.Cursor = (e.RowIndex >= 0 && (e.ColumnIndex == 0 || e.ColumnIndex == 3 || e.ColumnIndex == 4))
+                int nextEnterSub = -1;
+                if (e.RowIndex >= 0 && e.ColumnIndex == 4)
+                {
+                    Point entPt = ProgramGrid.PointToClient(Control.MousePosition);
+                    Rectangle entCell = ProgramGrid.GetCellDisplayRectangle(4, e.RowIndex, false);
+                    Rectangle entRunR, entEditR, entDelR;
+                    GetCol4ButtonRects(entCell, out entRunR, out entEditR, out entDelR);
+                    if (entRunR.Contains(entPt)) nextEnterSub = 0;
+                    else if (entEditR.Contains(entPt)) nextEnterSub = 1;
+                    else if (entDelR.Contains(entPt)) nextEnterSub = 2;
+                }
+                HoveredActionSub = nextEnterSub;
+                ProgramGrid.Cursor = (e.RowIndex >= 0 && (e.ColumnIndex == 0 || e.ColumnIndex == 3 || (e.ColumnIndex == 4 && HoveredActionSub >= 0)))
                     ? Cursors.Hand
                     : Cursors.Default;
                 if (prevRow != HoveredRowIndex)
@@ -2121,7 +2289,7 @@ ${progInitLines}
                     if (HoveredRowIndex >= 0 && HoveredRowIndex < ProgramGrid.Rows.Count) ProgramGrid.InvalidateRow(HoveredRowIndex);
                     if (prevRow == -1 || HoveredRowIndex == -1) ProgramGrid.Invalidate();
                 }
-                else if (prevCol != HoveredColIndex && HoveredRowIndex >= 0 && HoveredRowIndex < ProgramGrid.Rows.Count)
+                else if ((prevCol != HoveredColIndex || prevSub != HoveredActionSub) && HoveredRowIndex >= 0 && HoveredRowIndex < ProgramGrid.Rows.Count)
                 {
                     ProgramGrid.InvalidateRow(HoveredRowIndex);
                 }
@@ -2135,6 +2303,7 @@ ${progInitLines}
                 int prevLeaveRow = HoveredRowIndex;
                 HoveredRowIndex = -1;
                 HoveredColIndex = -1;
+                HoveredActionSub = -1;
                 ProgramGrid.Cursor = Cursors.Default;
                 if (prevLeaveRow >= 0 && prevLeaveRow < ProgramGrid.Rows.Count)
                 {
@@ -2157,9 +2326,45 @@ ${progInitLines}
                     UpdateSelectionCounts();
                     ProgramGrid.InvalidateRow(e.RowIndex);
                 }
-                else if (e.ColumnIndex == 3 || e.ColumnIndex == 4)
+                else if (e.ColumnIndex == 3)
                 {
                     LaunchSingle(targetProg);
+                }
+                else if (e.ColumnIndex == 4)
+                {
+                    Rectangle clkCellRect = ProgramGrid.GetCellDisplayRectangle(4, e.RowIndex, false);
+                    Point clkClientPt = ProgramGrid.PointToClient(Control.MousePosition);
+                    Rectangle clkRunR, clkEditR, clkDelR;
+                    GetCol4ButtonRects(clkCellRect, out clkRunR, out clkEditR, out clkDelR);
+                    if (clkRunR.Contains(clkClientPt))
+                    {
+                        LaunchSingle(targetProg);
+                    }
+                    else if (clkEditR.Contains(clkClientPt))
+                    {
+                        ShowProgramEditDialog(targetProg);
+                    }
+                    else if (clkDelR.Contains(clkClientPt))
+                    {
+                        string delProgName = IsKorean ? targetProg.NameKo : (string.IsNullOrEmpty(targetProg.NameEn) ? targetProg.NameKo : targetProg.NameEn);
+                        string delProgPrompt = IsKorean
+                            ? string.Format("'{0}' 프로그램을 목록에서 삭제하시겠습니까?", delProgName)
+                            : string.Format("Remove '{0}' from the launcher list?", delProgName);
+                        if (ShowStyledConfirmDialog(this, IsKorean ? "프로그램 삭제" : "Delete Program", delProgPrompt, IsKorean ? "삭제" : "Delete", true))
+                        {
+                            Programs.Remove(targetProg);
+                            RefreshResolvedPathsCache();
+                            SaveCatalog();
+                            RefreshCategories();
+                            RefreshGrid();
+                            if (StatusLabel != null)
+                            {
+                                StatusLabel.Text = IsKorean
+                                    ? string.Format("'{0}' 프로그램이 삭제되었습니다.", delProgName)
+                                    : string.Format("Removed '{0}'.", delProgName);
+                            }
+                        }
+                    }
                 }
                 ProgramGrid.ClearSelection();
             };
@@ -2188,6 +2393,36 @@ ${progInitLines}
                         DragTargetRowIndex = -1;
                         DragInsertAfter = false;
                         ProgramGrid.Invalidate();
+                    }
+                    return;
+                }
+                DataGridView.HitTestInfo mmHit = ProgramGrid.HitTest(e.X, e.Y);
+                int mmSub = -1;
+                if (mmHit.RowIndex >= 0 && mmHit.ColumnIndex == 4)
+                {
+                    Rectangle mmCellRect = ProgramGrid.GetCellDisplayRectangle(4, mmHit.RowIndex, false);
+                    Rectangle mmRunR, mmEditR, mmDelR;
+                    GetCol4ButtonRects(mmCellRect, out mmRunR, out mmEditR, out mmDelR);
+                    if (mmRunR.Contains(e.Location)) mmSub = 0;
+                    else if (mmEditR.Contains(e.Location)) mmSub = 1;
+                    else if (mmDelR.Contains(e.Location)) mmSub = 2;
+                }
+                if (mmSub != HoveredActionSub || mmHit.RowIndex != HoveredRowIndex || mmHit.ColumnIndex != HoveredColIndex)
+                {
+                    int mmOldRow = HoveredRowIndex;
+                    HoveredRowIndex = mmHit.RowIndex;
+                    HoveredColIndex = mmHit.ColumnIndex;
+                    HoveredActionSub = mmSub;
+                    ProgramGrid.Cursor = (HoveredRowIndex >= 0 && (HoveredColIndex == 0 || HoveredColIndex == 3 || (HoveredColIndex == 4 && HoveredActionSub >= 0)))
+                        ? Cursors.Hand
+                        : Cursors.Default;
+                    if (mmOldRow >= 0 && mmOldRow < ProgramGrid.Rows.Count && mmOldRow != HoveredRowIndex)
+                    {
+                        ProgramGrid.InvalidateRow(mmOldRow);
+                    }
+                    if (HoveredRowIndex >= 0 && HoveredRowIndex < ProgramGrid.Rows.Count)
+                    {
+                        ProgramGrid.InvalidateRow(HoveredRowIndex);
                     }
                 }
             };
@@ -2488,9 +2723,20 @@ ${progInitLines}
                     e.Graphics.FillPath(igrad, ipath);
                     e.Graphics.DrawPath(iborder, ipath);
                 }
-                string em = string.IsNullOrEmpty(prog.Emoji) ? "\\u2699\\ufe0f" : prog.Emoji;
-                Rectangle progIconRect = new Rectangle(iconBox.Left + 7, iconBox.Top + 7, 24, 24);
-                ColorEmojiStore.DrawEmoji(e.Graphics, em, progIconRect, EmojiFont, Palette.FgPrimary);
+                string gridResolvedExe = null;
+                ResolvedPathCache.TryGetValue(prog.Id, out gridResolvedExe);
+                Image gridFileBmp = ShouldUseFileIcon(prog, gridResolvedExe) ? FileIconStore.GetFileIcon(gridResolvedExe) : null;
+                if (gridFileBmp != null)
+                {
+                    Rectangle progFileRect = new Rectangle(iconBox.Left + 6, iconBox.Top + 6, 26, 26);
+                    FileIconStore.DrawImageFit(e.Graphics, gridFileBmp, progFileRect);
+                }
+                else
+                {
+                    string em = string.IsNullOrEmpty(prog.Emoji) ? "\\u2699\\ufe0f" : prog.Emoji;
+                    Rectangle progIconRect = new Rectangle(iconBox.Left + 7, iconBox.Top + 7, 24, 24);
+                    ColorEmojiStore.DrawEmoji(e.Graphics, em, progIconRect, EmojiFont, Palette.FgPrimary);
+                }
 
                 string title = IsKorean ? prog.NameKo : (string.IsNullOrEmpty(prog.NameEn) ? prog.NameKo : prog.NameEn);
                 string desc = IsKorean ? prog.DescriptionKo : (string.IsNullOrEmpty(prog.DescriptionEn) ? prog.DescriptionKo : prog.DescriptionEn);
@@ -2545,22 +2791,25 @@ ${progInitLines}
                 bool isExeHover = isRowHovered && HoveredColIndex == 3;
                 var cat3 = Categories.FirstOrDefault(c => c.Id == prog.CategoryId);
                 string shownRel = NormalizeRelPath(prog.ExeName);
+                string subPath = (cat3 != null ? cat3.FolderName + "\\\\" : "") + shownRel;
                 string resolvedFull = null;
                 bool isExeResolved = false;
                 if (ResolvedPathCache.TryGetValue(prog.Id, out resolvedFull) && !string.IsNullOrEmpty(resolvedFull))
                 {
                     isExeResolved = true;
                     string catDirFound = cat3 != null ? FindCategoryDirInAnyRoot(cat3) : null;
-                    if (!string.IsNullOrEmpty(catDirFound) && resolvedFull.StartsWith(catDirFound, StringComparison.OrdinalIgnoreCase))
+                    string catDirPrefix = string.IsNullOrEmpty(catDirFound) ? "" : catDirFound.TrimEnd('\\\\') + "\\\\";
+                    if (!string.IsNullOrEmpty(catDirPrefix) && resolvedFull.StartsWith(catDirPrefix, StringComparison.OrdinalIgnoreCase))
                     {
                         shownRel = GetRelativeSubPath(catDirFound, resolvedFull);
+                        subPath = (cat3 != null ? cat3.FolderName + "\\\\" : "") + shownRel;
                     }
                     else
                     {
                         shownRel = Path.GetFileName(resolvedFull);
+                        subPath = resolvedFull;
                     }
                 }
-                string subPath = (cat3 != null ? cat3.FolderName + "\\\\" : "") + shownRel;
                 Rectangle exeRect = new Rectangle(e.CellBounds.Left + 10, e.CellBounds.Top + 10, Math.Max(20, e.CellBounds.Width - 16), 20);
                 Rectangle subRect = new Rectangle(e.CellBounds.Left + 10, e.CellBounds.Top + 32, Math.Max(20, e.CellBounds.Width - 16), 18);
                 Color exeFgColor = isExeHover ? Palette.AccentBlue : (isExeResolved ? Palette.AccentEmerald : Palette.FgSecondary);
@@ -2579,10 +2828,17 @@ ${progInitLines}
                     e.Graphics.DrawLine(sep4, e.CellBounds.Left, e.CellBounds.Bottom - 1, e.CellBounds.Right, e.CellBounds.Bottom - 1);
                 }
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                bool isRunHover = isRowHovered && HoveredColIndex == 4;
-                int bw = Math.Min(110, Math.Max(72, e.CellBounds.Width - 18));
-                Rectangle btnRect = new Rectangle(e.CellBounds.Left + (e.CellBounds.Width - bw) / 2, e.CellBounds.Top + (isRunHover ? 12 : 13), bw, 34);
-                if (isRunHover)
+
+                Rectangle c4RunBase, c4EditBase, c4DelBase;
+                GetCol4ButtonRects(e.CellBounds, out c4RunBase, out c4EditBase, out c4DelBase);
+
+                bool isRunSubHover = isRowHovered && HoveredColIndex == 4 && HoveredActionSub == 0;
+                bool isEditSubHover = isRowHovered && HoveredColIndex == 4 && HoveredActionSub == 1;
+                bool isDelSubHover = isRowHovered && HoveredColIndex == 4 && HoveredActionSub == 2;
+
+                // 1) Run button
+                Rectangle btnRect = new Rectangle(c4RunBase.X, c4RunBase.Y + (isRunSubHover ? -1 : 0), c4RunBase.Width, c4RunBase.Height);
+                if (isRunSubHover)
                 {
                     Rectangle runShadowRect = new Rectangle(btnRect.X, btnRect.Y + 2, btnRect.Width, btnRect.Height);
                     using (var rspath = GdiHelper.RoundedRect(runShadowRect, 8))
@@ -2592,13 +2848,13 @@ ${progInitLines}
                     }
                 }
                 Rectangle btnGradRect = new Rectangle(btnRect.X - 1, btnRect.Y - 1, btnRect.Width + 2, btnRect.Height + 2);
-                Color runBgTop = isRunHover ? Palette.BtnHoverTop : Palette.BtnTop;
-                Color runBgBot = isRunHover ? Palette.BtnHoverBottom : Palette.BtnBottom;
-                Color runBorderCol = isRunHover ? Palette.HoverBorder : Palette.BtnBorder;
-                Color runFgCol = isRunHover ? Palette.AccentBlue : Palette.FgPrimary;
+                Color runBgTop = isRunSubHover ? Palette.BtnHoverTop : Palette.BtnTop;
+                Color runBgBot = isRunSubHover ? Palette.BtnHoverBottom : Palette.BtnBottom;
+                Color runBorderCol = isRunSubHover ? Palette.HoverBorder : Palette.BtnBorder;
+                Color runFgCol = isRunSubHover ? Palette.AccentBlue : Palette.FgPrimary;
                 using (var bpath = GdiHelper.RoundedRect(btnRect, 8))
                 using (var bgrad = new LinearGradientBrush(btnGradRect, runBgTop, runBgBot, LinearGradientMode.Vertical))
-                using (var bpen = new Pen(runBorderCol, isRunHover ? 1.3f : 1f))
+                using (var bpen = new Pen(runBorderCol, isRunSubHover ? 1.3f : 1f))
                 {
                     bgrad.WrapMode = WrapMode.TileFlipXY;
                     e.Graphics.FillPath(bgrad, bpath);
@@ -2606,6 +2862,55 @@ ${progInitLines}
                 }
                 string runText = IsKorean ? "\\u25b7 단독 실행" : "\\u25b7 Run";
                 TextRenderer.DrawText(e.Graphics, runText, BoldUiFont, btnRect, runFgCol, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+
+                // 2) Edit button (pencil emoji)
+                Rectangle editBtnDraw = new Rectangle(c4EditBase.X, c4EditBase.Y + (isEditSubHover ? -1 : 0), c4EditBase.Width, c4EditBase.Height);
+                if (isEditSubHover)
+                {
+                    Rectangle edShadowRect = new Rectangle(editBtnDraw.X, editBtnDraw.Y + 2, editBtnDraw.Width, editBtnDraw.Height);
+                    using (var edsp = GdiHelper.RoundedRect(edShadowRect, 8))
+                    using (var edsb = new SolidBrush(Palette.CardShadow))
+                    {
+                        e.Graphics.FillPath(edsb, edsp);
+                    }
+                }
+                Rectangle editGradRect = new Rectangle(editBtnDraw.X - 1, editBtnDraw.Y - 1, editBtnDraw.Width + 2, editBtnDraw.Height + 2);
+                using (var edPath = GdiHelper.RoundedRect(editBtnDraw, 8))
+                using (var edGrad = new LinearGradientBrush(editGradRect, isEditSubHover ? Palette.BtnHoverTop : Palette.BtnTop, isEditSubHover ? Palette.BtnHoverBottom : Palette.BtnBottom, LinearGradientMode.Vertical))
+                using (var edPen = new Pen(isEditSubHover ? Palette.HoverBorder : Palette.BtnBorder, isEditSubHover ? 1.3f : 1f))
+                {
+                    edGrad.WrapMode = WrapMode.TileFlipXY;
+                    e.Graphics.FillPath(edGrad, edPath);
+                    e.Graphics.DrawPath(edPen, edPath);
+                }
+                Rectangle editEmRect = new Rectangle(editBtnDraw.X + (editBtnDraw.Width - 16) / 2, editBtnDraw.Y + (editBtnDraw.Height - 16) / 2, 16, 16);
+                ColorEmojiStore.DrawEmoji(e.Graphics, "\\u270f\\ufe0f", editEmRect, BoldUiFont, isEditSubHover ? Palette.AccentBlue : Palette.FgPrimary);
+
+                // 3) Delete button (trash emoji)
+                Rectangle delBtnDraw = new Rectangle(c4DelBase.X, c4DelBase.Y + (isDelSubHover ? -1 : 0), c4DelBase.Width, c4DelBase.Height);
+                if (isDelSubHover)
+                {
+                    Rectangle dlShadowRect = new Rectangle(delBtnDraw.X, delBtnDraw.Y + 2, delBtnDraw.Width, delBtnDraw.Height);
+                    using (var dlsp = GdiHelper.RoundedRect(dlShadowRect, 8))
+                    using (var dlsb = new SolidBrush(Palette.CardShadow))
+                    {
+                        e.Graphics.FillPath(dlsb, dlsp);
+                    }
+                }
+                Rectangle delGradRect = new Rectangle(delBtnDraw.X - 1, delBtnDraw.Y - 1, delBtnDraw.Width + 2, delBtnDraw.Height + 2);
+                Color delTopCol = isDelSubHover ? (IsDark ? Color.FromArgb(62, 24, 34) : Color.FromArgb(255, 241, 242)) : Palette.BtnTop;
+                Color delBotCol = isDelSubHover ? (IsDark ? Color.FromArgb(44, 18, 28) : Color.FromArgb(254, 226, 226)) : Palette.BtnBottom;
+                Color delBorderCol = isDelSubHover ? Color.FromArgb(248, 113, 113) : Palette.BtnBorder;
+                using (var dlPath = GdiHelper.RoundedRect(delBtnDraw, 8))
+                using (var dlGrad = new LinearGradientBrush(delGradRect, delTopCol, delBotCol, LinearGradientMode.Vertical))
+                using (var dlPen = new Pen(delBorderCol, isDelSubHover ? 1.3f : 1f))
+                {
+                    dlGrad.WrapMode = WrapMode.TileFlipXY;
+                    e.Graphics.FillPath(dlGrad, dlPath);
+                    e.Graphics.DrawPath(dlPen, dlPath);
+                }
+                Rectangle delEmRect = new Rectangle(delBtnDraw.X + (delBtnDraw.Width - 16) / 2, delBtnDraw.Y + (delBtnDraw.Height - 16) / 2, 16, 16);
+                ColorEmojiStore.DrawEmoji(e.Graphics, "\\ud83d\\uddd1\\ufe0f", delEmRect, BoldUiFont, isDelSubHover ? Color.FromArgb(248, 113, 113) : Palette.FgPrimary);
             }
 
             if (e.RowIndex >= 0 && e.RowIndex == DragTargetRowIndex)
@@ -2707,7 +3012,7 @@ ${progInitLines}
             EmbossedButton[] allBtns = new EmbossedButton[]
             {
                 NavLauncherBtn, NavHelpBtn, HeaderInstallBtn, PresetDBtn, PresetPeBtn, PresetRelBtn,
-                BrowseBtn, ScanBtn, AddFolderBtn, AddProgBtn, LangBtn, ThemeBtn, SelectAllBtn, FooterInstallBtn
+                BrowseBtn, ScanBtn, ScanProgBtn, LangBtn, ThemeBtn, SelectAllBtn, FooterInstallBtn
             };
             foreach (var b in allBtns)
             {
@@ -2730,8 +3035,7 @@ ${progInitLines}
             PresetRelBtn.Text = ".\\\\";
             BrowseBtn.Text = IsKorean ? "폴더 찾기..." : "Browse...";
             ScanBtn.Text = IsKorean ? "폴더 스캔" : "Scan Disk";
-            AddFolderBtn.Text = IsKorean ? "+ 서브폴더" : "+ Folder";
-            AddProgBtn.Text = IsKorean ? "+ 프로그램" : "+ Program";
+            ScanProgBtn.Text = IsKorean ? "프로그램 스캔" : "Scan Programs";
             LangBtn.IconEmoji = "\\ud83c\\udf10";
             LangBtn.IconSize = 15;
             LangBtn.Text = IsKorean ? "English" : "한국어";
@@ -2799,15 +3103,17 @@ ${progInitLines}
 
             foreach (var cat in Categories.OrderBy(x => x.Order))
             {
+                CategoryDef catItemRef = cat;
                 string catId = cat.Id;
                 int cnt = Programs.Count(p => p.CategoryId == catId);
                 string catEmBtn = string.IsNullOrEmpty(cat.Emoji) ? "\\ud83d\\udcc1" : cat.Emoji;
                 string catNameBtn = IsKorean ? cat.NameKo : (string.IsNullOrEmpty(cat.NameEn) ? cat.NameKo : cat.NameEn);
+                int catMainW = Math.Max(136, w - 42);
                 var btn = new EmbossedButton
                 {
                     Left = 2,
                     Top = y,
-                    Width = w,
+                    Width = catMainW,
                     Height = 38,
                     Radius = 9,
                     Palette = Palette,
@@ -2863,11 +3169,43 @@ ${progInitLines}
                         }
                     }
                 };
+                var sbCatEditBtn = new EmbossedButton
+                {
+                    Left = catMainW + 8,
+                    Top = y,
+                    Width = 36,
+                    Height = 38,
+                    Radius = 9,
+                    Palette = Palette,
+                    Variant = 0,
+                    IconEmoji = "\\u270f\\ufe0f",
+                    IconSize = 15,
+                    Text = ""
+                };
+                sbCatEditBtn.Click += (s, e) => ShowCategoryEditDialog(catItemRef);
                 SidebarScrollPanel.Controls.Add(btn);
+                SidebarScrollPanel.Controls.Add(sbCatEditBtn);
                 CategoryButtons.Add(btn);
+                CategoryButtons.Add(sbCatEditBtn);
                 y += 44;
             }
             SidebarCountLabel.Text = Categories.Count.ToString();
+        }
+
+        private void GetCol4ButtonRects(Rectangle cellBounds, out Rectangle runRect, out Rectangle editRect, out Rectangle delRect)
+        {
+            int c4BtnH = 32;
+            int c4EditW = 32;
+            int c4DelW = 32;
+            int c4Gap = 6;
+            int c4AvailW = Math.Max(140, cellBounds.Width - 16);
+            int c4RunW = Math.Min(98, Math.Max(70, c4AvailW - c4EditW - c4DelW - c4Gap * 2));
+            int c4TotalW = c4RunW + c4Gap + c4EditW + c4Gap + c4DelW;
+            int c4StartX = cellBounds.Left + Math.Max(4, (cellBounds.Width - c4TotalW) / 2);
+            int c4TopY = cellBounds.Top + (cellBounds.Height - c4BtnH) / 2;
+            runRect = new Rectangle(c4StartX, c4TopY, c4RunW, c4BtnH);
+            editRect = new Rectangle(runRect.Right + c4Gap, c4TopY, c4EditW, c4BtnH);
+            delRect = new Rectangle(editRect.Right + c4Gap, c4TopY, c4DelW, c4BtnH);
         }
 
         private void RefreshGrid()
@@ -2875,12 +3213,13 @@ ${progInitLines}
             RefreshResolvedPathsCache();
             HoveredRowIndex = -1;
             HoveredColIndex = -1;
+            HoveredActionSub = -1;
             ProgramGrid.Columns.Clear();
             ProgramGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = IsKorean ? "선택" : "Use", ReadOnly = true, FillWeight = 7 });
-            ProgramGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = IsKorean ? "프로그램" : "Program", ReadOnly = true, FillWeight = 37 });
-            ProgramGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = IsKorean ? "서브폴더" : "Subfolder", ReadOnly = true, FillWeight = 17 });
-            ProgramGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = IsKorean ? "설치 실행 파일" : "Executable", ReadOnly = true, FillWeight = 24 });
-            ProgramGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = IsKorean ? "실행" : "Action", ReadOnly = true, FillWeight = 15 });
+            ProgramGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = IsKorean ? "프로그램" : "Program", ReadOnly = true, FillWeight = 32 });
+            ProgramGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = IsKorean ? "서브폴더" : "Subfolder", ReadOnly = true, FillWeight = 16 });
+            ProgramGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = IsKorean ? "설치 실행 파일" : "Executable", ReadOnly = true, FillWeight = 23 });
+            ProgramGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = IsKorean ? "실행 · 관리" : "Actions", ReadOnly = true, FillWeight = 22 });
 
             var visible = GetVisiblePrograms();
             foreach (var p in visible)
@@ -3007,7 +3346,7 @@ ${progInitLines}
             string[][] stepsKo = new string[][]
             {
                 new string[] { "\\ud83d\\udcbe", "STEP 01 · 설치 드라이브 및 루트 폴더 경로 지정", "상단 루트 경로 입력창이나 빠른 버튼(D:\\\\, X:\\\\ (PE), .\\\\)으로 설치 파일이 있는 폴더를 지정합니다. USB·멀티부팅에서는 .\\\\Installers 상대 경로를 권장합니다.", "예시 경로: D:\\\\Installers\\\\1. 브라우저\\\\ChromeSetup.exe" },
-                new string[] { "\\ud83d\\udcc2", "STEP 02 · 로컬 폴더 스캔 및 단일·폴더형 프로그램 지원", "[폴더 스캔]은 단일/포터블 .exe는 물론 프로그램 하위 폴더(예: 포토샵\\\\Set-up.exe) 안의 설치 파일도 자동 인식합니다. [+ 서브폴더]·[+ 프로그램]으로 직접 추가도 가능합니다.", "팁: 폴더로 묶여 있는 설치/포터블 프로그램도 선택 실행 시 자동으로 실행 파일을 찾아 실행합니다." },
+                new string[] { "\\ud83d\\udcc2", "STEP 02 · 폴더 스캔과 프로그램 스캔 활용하기", "[폴더 스캔]은 루트 경로 안의 서브폴더 구조(1. 브라우저 등)와 새 설치 파일/폴더를 찾아 목록에 자동 등록합니다. [프로그램 스캔]은 루트 폴더 및 하위 폴더의 실제 실행 파일을 대조해 존재 여부를 확인하고 파일명을 초록색으로 표시합니다.", "팁: 폴더로 묶여 있는 설치/포터블 프로그램이나 루트 폴더에 바로 둔 파일도 자동으로 찾아 실행합니다." },
                 new string[] { "\\u2611\\ufe0f", "STEP 03 · 체크박스 일괄 설치 또는 단독 실행", "좌측 이모지 서브폴더와 상단 검색창으로 프로그램을 빠르게 찾은 뒤 체크박스를 선택하고 [선택 항목 설치]를 누르거나, 파일명 / [단독 실행]을 클릭해 즉시 실행합니다.", "무인(자동) 설치 인자 적용 체크 시 /S, /silent 등 자동 옵션이 함께 전달됩니다." },
                 new string[] { "\\u26a1", "STEP 04 · 무인(자동) 설치 옵션 및 PE 환경 활용", "7-Zip(/S), Firefox(-ms), Chrome(/silent /install) 등 각 설치 파일에 맞는 스위치를 활용하면 여러 프로그램을 다음(Next) 클릭 없이 연속 설치할 수 있습니다.", "PE 환경에서는 X:\\\\ (PE) 또는 실행 파일 기준 상대 경로(.\\\\)를 사용하세요." },
                 new string[] { "\\ud83d\\udce6", "STEP 05 · 설정 자동 저장 및 휴대용 USB 배포", "테마(화이트/다크), 언어(한글/English), 추가한 폴더·프로그램 정보는 같은 폴더의 launcher-config.json에 자동 저장되어 USB를 다른 PC에 꽂아도 그대로 유지됩니다.", "파일 구성: WinAppSetupLauncher.exe + launcher-config.json + Installers\\\\" }
@@ -3016,7 +3355,7 @@ ${progInitLines}
             string[][] stepsEn = new string[][]
             {
                 new string[] { "\\ud83d\\udcbe", "STEP 01 · Set Drive & Root Installer Folder", "Enter your installer root path or click D:\\\\, X:\\\\ (PE), or .\\\\ presets in the toolbar. For portable USB multiboot drives, relative .\\\\Installers is recommended.", "Example: D:\\\\Installers\\\\1. 브라우저\\\\ChromeSetup.exe" },
-                new string[] { "\\ud83d\\udcc2", "STEP 02 · Scan Disk (Single, Portable & Folder Apps)", "[Scan Disk] detects both direct portable/setup .exe files and installers nested inside app subfolders (e.g. Photoshop\\\\Set-up.exe). Use [+ Folder] or [+ Program] anytime.", "Note: Folder-packaged programs are auto-resolved whenever you run or batch-install them." },
+                new string[] { "\\ud83d\\udcc2", "STEP 02 · Folder Scan vs Program Scan", "[Scan Disk] discovers category subfolders and new installer files/folders under the root path and adds them to the catalog. [Scan Programs] matches existing list entries against executables in the root folder and subfolders, highlighting found files in green.", "Note: Executables placed directly in the root folder or inside nested subfolders are automatically resolved." },
                 new string[] { "\\u2611\\ufe0f", "STEP 03 · Batch Checkbox Install or Single-Click Run", "Filter via the emoji sidebar or search bar, check the apps you want, and click [Install Selected] — or click any executable / [Run] button to launch immediately.", "Use [Select All Visible] to toggle an entire filtered category with one click." },
                 new string[] { "\\u26a1", "STEP 04 · Silent Install Flags & Windows PE Tips", "Enable silent flags to automatically pass switches like /S, -ms, or /silent /install so multiple installers complete back-to-back without prompts.", "In Windows PE, switch to X:\\\\ (PE) or relative (.\\\\) depending on where your USB mounts." },
                 new string[] { "\\ud83d\\udce6", "STEP 05 · Auto-Saved Portable Configuration", "Theme (Light/Dark), language (KO/EN), and custom entries automatically persist to launcher-config.json beside WinAppSetupLauncher.exe.", "Portable bundle: WinAppSetupLauncher.exe + launcher-config.json + Installers\\\\" }
@@ -3140,16 +3479,131 @@ ${progInitLines}
             return false;
         }
 
+        private static bool IsUnwantedHelperExe(string leafNoExt, string allKeywordsText)
+        {
+            string lowerLeaf = (leafNoExt ?? "").Trim().ToLowerInvariant();
+            if (string.IsNullOrEmpty(lowerLeaf)) return false;
+            string lowerKw = (allKeywordsText ?? "").ToLowerInvariant();
+
+            for (int uIdx = 0; uIdx < AvoidFileTokens.Length; uIdx++)
+            {
+                string uTok = AvoidFileTokens[uIdx];
+                if (lowerLeaf.Contains(uTok) && !lowerKw.Contains(uTok)) return true;
+            }
+
+            if (!lowerKw.Contains("unins") && !lowerKw.Contains("uninstall") && !lowerKw.Contains("uninst"))
+            {
+                bool looksLikeAppOrInstaller =
+                    lowerLeaf.Contains("setup") ||
+                    lowerLeaf.Contains("install") ||
+                    lowerLeaf.Contains("portable") ||
+                    lowerLeaf.Contains("tool") ||
+                    lowerLeaf.Contains("revo") ||
+                    lowerLeaf.Contains("geek") ||
+                    lowerLeaf.Contains("iobit") ||
+                    lowerLeaf.Contains("bulk");
+                if (!looksLikeAppOrInstaller)
+                {
+                    if (lowerLeaf == "uninstall" || lowerLeaf == "uninst" || lowerLeaf == "uninstaller") return true;
+                    if (lowerLeaf.StartsWith("unins") && (lowerLeaf.Length == 5 || char.IsDigit(lowerLeaf[5]))) return true;
+                    if (lowerLeaf.StartsWith("uninstall_") || lowerLeaf.StartsWith("uninstall-") ||
+                        lowerLeaf.EndsWith("_uninstall") || lowerLeaf.EndsWith("-uninstall") ||
+                        lowerLeaf.EndsWith("_uninst") || lowerLeaf.EndsWith("-uninst") ||
+                        lowerLeaf.EndsWith("uninstall"))
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private static bool IsAutoScannedItem(ProgramDef progItem)
+        {
+            return progItem != null && (progItem.IsAutoScanned || progItem.Emoji == "\\ud83d\\udcbf" || progItem.Emoji == "\\ud83d\\udcc2");
+        }
+
+        private static bool ShouldUseFileIcon(ProgramDef progItem, string resolvedFullPath)
+        {
+            if (progItem == null || string.IsNullOrEmpty(resolvedFullPath) || !File.Exists(resolvedFullPath)) return false;
+            return progItem.UseFileIcon || progItem.Emoji == "\\ud83d\\udcbf" || progItem.Emoji == "\\ud83d\\udcc2";
+        }
+
+        private static string GuessSmartEmoji(string titleVal, string relExeVal)
+        {
+            string gseAll = ((titleVal ?? "") + " " + (relExeVal ?? "")).ToLowerInvariant();
+            if (gseAll.Contains("unins") || gseAll.Contains("uninst") || gseAll.Contains("revo") || gseAll.Contains("geek") || gseAll.Contains("iobit") || gseAll.Contains("cleaner")) return "\\ud83e\\uddf9";
+            if (gseAll.Contains("startallback") || gseAll.Contains("explorerpatcher") || gseAll.Contains("openshell") || gseAll.Contains("winaero") || gseAll.Contains("tweak")) return "\\ud83e\\ude9f";
+            if (gseAll.Contains("mas_aio") || gseAll.Contains("activation") || gseAll.Contains("kms") || gseAll.Contains("keygen") || gseAll.Contains("patch")) return "\\ud83d\\udd11";
+            if (gseAll.EndsWith(".cmd") || gseAll.EndsWith(".bat") || gseAll.EndsWith(".ps1") || gseAll.Contains(".cmd ") || gseAll.Contains(".bat ") || gseAll.Contains("terminal") || gseAll.Contains("powershell") || gseAll.Contains("console")) return "\\u2328\\ufe0f";
+            if (gseAll.Contains("7z") || gseAll.Contains("zip") || gseAll.Contains("rar") || gseAll.Contains("bandizip") || gseAll.Contains("peazip")) return "\\ud83d\\udddc\\ufe0f";
+            if (gseAll.Contains("kakao") || gseAll.Contains("telegram") || gseAll.Contains("discord") || gseAll.Contains("slack") || gseAll.Contains("zoom")) return "\\ud83d\\udcac";
+            if (gseAll.Contains("potplayer") || gseAll.Contains("vlc") || gseAll.Contains("kmplayer") || gseAll.Contains("obs") || gseAll.Contains("video") || gseAll.Contains("media")) return "\\ud83c\\udfac";
+            if (gseAll.Contains("fxsound") || gseAll.Contains("sound") || gseAll.Contains("audio") || gseAll.Contains("equalizer") || gseAll.Contains("realtek")) return "\\ud83d\\udd0a";
+            if (gseAll.Contains("fscapture") || gseAll.Contains("capture") || gseAll.Contains("greenshot") || gseAll.Contains("sharex") || gseAll.Contains("snip")) return "\\ud83d\\udcf8";
+            if (gseAll.Contains("fsviewer") || gseAll.Contains("viewer") || gseAll.Contains("honeyview") || gseAll.Contains("xnview") || gseAll.Contains("irfan")) return "\\ud83d\\uddbc\\ufe0f";
+            if (gseAll.Contains("photoshop") || gseAll.Contains("illustrator") || gseAll.Contains("corel") || gseAll.Contains("gimp") || gseAll.Contains("autocad")) return "\\ud83c\\udfa8";
+            if (gseAll.Contains("unicorn") || gseAll.Contains("adguard") || gseAll.Contains("vpn") || gseAll.Contains("bitdefender") || gseAll.Contains("kaspersky") || gseAll.Contains("malware") || gseAll.Contains("firewall")) return "\\ud83d\\udee1\\ufe0f";
+            if (gseAll.Contains("acrobat") || gseAll.Contains("pdf") || gseAll.Contains("foxit") || gseAll.Contains("sumatra") || gseAll.Contains("ezpdf")) return "\\ud83d\\udcd1";
+            if (gseAll.Contains("hancom") || gseAll.Contains("한컴") || gseAll.Contains("한글") || gseAll.Contains("hwp") || gseAll.Contains("notepad")) return "\\ud83d\\udcdd";
+            if (gseAll.Contains("office") || gseAll.Contains("excel") || gseAll.Contains("powerpoint") || gseAll.Contains("word")) return "\\ud83d\\udcca";
+            if (gseAll.Contains("chrome") || gseAll.Contains("edge") || gseAll.Contains("firefox") || gseAll.Contains("whale") || gseAll.Contains("brave")) return "\\ud83c\\udf10";
+            if (gseAll.Contains("driver") || gseAll.Contains("easydrv") || gseAll.Contains("drvinstall") || gseAll.Contains("nvidia") || gseAll.Contains("geforce")) return "\\ud83e\\udde9";
+            if (gseAll.Contains("vmware") || gseAll.Contains("virtualbox") || gseAll.Contains("vbox") || gseAll.Contains("hyper") || gseAll.Contains("sandbox")) return "\\ud83d\\udda5\\ufe0f";
+            if (gseAll.Contains("vscode") || gseAll.Contains("python") || gseAll.Contains("node") || gseAll.Contains("studio") || gseAll.Contains("git")) return "\\ud83d\\udcbb";
+            if (gseAll.Contains("onedrive") || gseAll.Contains("dropbox") || gseAll.Contains("gdrive") || gseAll.Contains("cloud")) return "\\u2601\\ufe0f";
+            if (gseAll.Contains("bitlocker") || gseAll.Contains("veracrypt") || gseAll.Contains("bitwarden") || gseAll.Contains("keepass") || gseAll.Contains("1password")) return "\\ud83d\\udd12";
+            if (gseAll.Contains("cpuz") || gseAll.Contains("gpuz") || gseAll.Contains("hwinfo") || gseAll.Contains("crystaldisk") || gseAll.Contains("tool")) return "\\ud83d\\udee0\\ufe0f";
+            return "\\ud83d\\udce6";
+        }
+
+        private static readonly string[] SuffixStripTokens = new string[] { "installer", "portable", "install", "setup", "win64", "win32", "x64", "x86", "64", "32" };
+
         private static List<string> BuildKeywords(params string[] inputs)
         {
             var kwList = new List<string>();
             var kwSet = new HashSet<string>(StringComparer.Ordinal);
+            bool hasHancomCtx = false;
+            bool hasPdfViewerCtx = false;
+            foreach (string hcChk in inputs)
+            {
+                if (string.IsNullOrWhiteSpace(hcChk)) continue;
+                string hcTok = NormalizeToken(hcChk);
+                if (hcTok.Contains("hancom") || hcTok.Contains("한컴"))
+                {
+                    hasHancomCtx = true;
+                }
+                if (hcTok.Contains("pdf") && (hcTok.Contains("뷰어") || hcTok.Contains("편집기") || hcTok.Contains("reader") || hcTok.Contains("editor") || hcTok == "pdfsetup"))
+                {
+                    hasPdfViewerCtx = true;
+                }
+            }
             foreach (string inpRaw in inputs)
             {
                 if (string.IsNullOrWhiteSpace(inpRaw)) continue;
                 string cleanInp = HasExecutableExt(inpRaw) ? Path.GetFileNameWithoutExtension(inpRaw) : inpRaw;
                 string wholeKw = NormalizeToken(cleanInp);
-                if (wholeKw.Length >= 2 && !NoiseHintTokens.Contains(wholeKw) && kwSet.Add(wholeKw))
+                string strippedKw = wholeKw;
+                bool stripChanged = true;
+                while (stripChanged && strippedKw.Length >= 5)
+                {
+                    stripChanged = false;
+                    for (int sIdx = 0; sIdx < SuffixStripTokens.Length; sIdx++)
+                    {
+                        string sufStr = SuffixStripTokens[sIdx];
+                        if (strippedKw.Length - sufStr.Length >= 4 && strippedKw.EndsWith(sufStr, StringComparison.Ordinal))
+                        {
+                            strippedKw = strippedKw.Substring(0, strippedKw.Length - sufStr.Length);
+                            stripChanged = true;
+                            break;
+                        }
+                    }
+                }
+                if (strippedKw.Length >= 4 && !NoiseHintTokens.Contains(strippedKw) && !(hasHancomCtx && strippedKw == "office") && kwSet.Add(strippedKw))
+                {
+                    kwList.Add(strippedKw);
+                }
+                if (wholeKw.Length >= 2 && wholeKw == strippedKw && !NoiseHintTokens.Contains(wholeKw) && !(hasHancomCtx && wholeKw == "office") && kwSet.Add(wholeKw))
                 {
                     kwList.Add(wholeKw);
                 }
@@ -3157,10 +3611,18 @@ ${progInitLines}
                 foreach (string pieceRaw in partsArr)
                 {
                     string pieceTok = NormalizeToken(pieceRaw);
-                    if (pieceTok.Length >= 2 && !NoiseHintTokens.Contains(pieceTok) && kwSet.Add(pieceTok))
+                    if (pieceTok.Length >= 2 && !NoiseHintTokens.Contains(pieceTok) && !(hasHancomCtx && pieceTok == "office") && kwSet.Add(pieceTok))
                     {
                         kwList.Add(pieceTok);
                     }
+                }
+            }
+            if (hasPdfViewerCtx)
+            {
+                string[] pdfAliases = new string[] { "acrobat", "acrobatpro", "foxit", "sumatrapdf", "alpdf", "pdfxchange", "ezpdf" };
+                for (int pIdx = 0; pIdx < pdfAliases.Length; pIdx++)
+                {
+                    if (kwSet.Add(pdfAliases[pIdx])) kwList.Add(pdfAliases[pIdx]);
                 }
             }
             return kwList;
@@ -3219,16 +3681,10 @@ ${progInitLines}
             else candScore -= subDepth * 35;
 
             string allKwText = string.Join(" ", keywords.ToArray());
-            bool hasAvoidTok = false;
-            foreach (string avoidTok in AvoidFileTokens)
+            if (IsUnwantedHelperExe(leafNoExt, allKwText))
             {
-                if (lowerLeaf.Contains(avoidTok) && !allKwText.Contains(avoidTok))
-                {
-                    hasAvoidTok = true;
-                    break;
-                }
+                candScore -= 1000;
             }
-            if (hasAvoidTok) candScore -= 1000;
 
             foreach (string avoidSeg in AvoidSubdirTokens)
             {
@@ -3248,7 +3704,7 @@ ${progInitLines}
             foreach (string kwItem in keywords)
             {
                 if (tokLeaf == kwItem) candScore += 450;
-                else if (kwItem.Length >= 3 && tokLeaf.Length >= 3 && (tokLeaf.Contains(kwItem) || kwItem.Contains(tokLeaf))) candScore += 320;
+                else if (kwItem.Length >= 3 && tokLeaf.Length >= 3 && tokLeaf.Contains(kwItem)) candScore += 320;
                 else if (kwItem.Length == 2 && tokLeaf.StartsWith(kwItem)) candScore += 320;
             }
 
@@ -3275,47 +3731,58 @@ ${progInitLines}
             string idLeafNoExt = Path.GetFileNameWithoutExtension(fullFilePath) ?? "";
             string idLowerLeaf = idLeafNoExt.ToLowerInvariant();
             string idTokLeaf = NormalizeToken(idLeafNoExt);
+            bool isCandGenericLeaf = IsGenericEntryName(idLowerLeaf) || NoiseHintTokens.Contains(idTokLeaf);
 
             string idAllKw = string.Join(" ", keywords.ToArray());
-            foreach (string idAvoidTok in AvoidFileTokens)
-            {
-                if (idLowerLeaf.Contains(idAvoidTok) && !idAllKw.Contains(idAvoidTok)) return false;
-            }
+            if (IsUnwantedHelperExe(idLeafNoExt, idAllKw)) return false;
             foreach (string idAvoidSeg in AvoidSubdirTokens)
             {
                 if (idLowerRel.Contains(idAvoidSeg)) return false;
             }
 
             string idNormTargetStem = NormalizeToken(targetStem);
-            if (!isGenericTarget && !string.IsNullOrEmpty(idNormTargetStem))
+            string idStrippedTargetStem = idNormTargetStem;
+            for (int idSIdx = 0; idSIdx < SuffixStripTokens.Length; idSIdx++)
             {
-                if (idTokLeaf == idNormTargetStem) return true;
-                if (idNormTargetStem.Length >= 3 && idTokLeaf.Length >= 3 && (idTokLeaf.Contains(idNormTargetStem) || idNormTargetStem.Contains(idTokLeaf))) return true;
-                if (idNormTargetStem.Length == 2 && idTokLeaf.StartsWith(idNormTargetStem)) return true;
+                string idSuf = SuffixStripTokens[idSIdx];
+                if (idStrippedTargetStem.Length - idSuf.Length >= 4 && idStrippedTargetStem.EndsWith(idSuf, StringComparison.Ordinal))
+                {
+                    idStrippedTargetStem = idStrippedTargetStem.Substring(0, idStrippedTargetStem.Length - idSuf.Length);
+                    break;
+                }
             }
 
-            foreach (string idKw in keywords)
+            if (!isCandGenericLeaf && !isGenericTarget && !string.IsNullOrEmpty(idNormTargetStem))
             {
-                if (idTokLeaf == idKw) return true;
-                if (idKw.Length >= 3 && idTokLeaf.Length >= 3 && (idTokLeaf.Contains(idKw) || idKw.Contains(idTokLeaf))) return true;
-                if (idKw.Length == 2 && idTokLeaf.StartsWith(idKw)) return true;
+                if (idTokLeaf == idNormTargetStem) return true;
+                if (idStrippedTargetStem.Length >= 4 && !NoiseHintTokens.Contains(idStrippedTargetStem) && idTokLeaf.Contains(idStrippedTargetStem)) return true;
+            }
+
+            if (!isCandGenericLeaf)
+            {
+                foreach (string idKw in keywords)
+                {
+                    if (idTokLeaf == idKw) return true;
+                    if (idKw.Length >= 3 && idTokLeaf.Length >= 3 && idTokLeaf.Contains(idKw)) return true;
+                    if (idKw.Length == 2 && idTokLeaf.StartsWith(idKw)) return true;
+                }
             }
 
             string[] idSegments = idRelSub.Split(new char[] { '\\\\' }, StringSplitOptions.RemoveEmptyEntries);
             if (idSegments.Length >= 2)
             {
                 string idFolderTok = NormalizeToken(idSegments[0]);
-                if (!string.IsNullOrEmpty(idFolderTok))
+                if (!string.IsNullOrEmpty(idFolderTok) && !IsGenericEntryName(idFolderTok) && !NoiseHintTokens.Contains(idFolderTok))
                 {
                     if (!isGenericTarget && !string.IsNullOrEmpty(idNormTargetStem))
                     {
                         if (idFolderTok == idNormTargetStem) return true;
-                        if (idNormTargetStem.Length >= 3 && idFolderTok.Length >= 3 && (idFolderTok.Contains(idNormTargetStem) || idNormTargetStem.Contains(idFolderTok))) return true;
+                        if (idStrippedTargetStem.Length >= 4 && !NoiseHintTokens.Contains(idStrippedTargetStem) && idFolderTok.Contains(idStrippedTargetStem)) return true;
                     }
                     foreach (string idFolderKw in keywords)
                     {
                         if (idFolderTok == idFolderKw) return true;
-                        if (idFolderKw.Length >= 3 && idFolderTok.Length >= 3 && (idFolderTok.Contains(idFolderKw) || idFolderKw.Contains(idFolderTok))) return true;
+                        if (idFolderKw.Length >= 3 && idFolderTok.Length >= 3 && idFolderTok.Contains(idFolderKw)) return true;
                         if (idFolderKw.Length == 2 && idFolderTok.StartsWith(idFolderKw)) return true;
                     }
                 }
@@ -3394,21 +3861,40 @@ ${progInitLines}
         private List<string> GetEffectiveRoots()
         {
             var rootsOut = new List<string>();
-            var seenRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            string[] candRoots = new string[]
+            string primaryRoot = ResolveRootCandidate(BaseInstallerDir);
+            if (!string.IsNullOrEmpty(primaryRoot) && Directory.Exists(primaryRoot))
             {
-                ResolveRootCandidate(BaseInstallerDir),
-                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Installers").TrimEnd('\\\\'),
-                AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\\\')
-            };
-            foreach (string rcItem in candRoots)
+                rootsOut.Add(primaryRoot);
+                return rootsOut;
+            }
+
+            string localInstallers = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Installers").TrimEnd('\\\\');
+            if (!string.IsNullOrEmpty(localInstallers) && Directory.Exists(localInstallers))
             {
-                if (!string.IsNullOrEmpty(rcItem) && Directory.Exists(rcItem) && seenRoots.Add(rcItem))
-                {
-                    rootsOut.Add(rcItem);
-                }
+                rootsOut.Add(localInstallers);
+                return rootsOut;
+            }
+
+            string baseOnly = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\\\');
+            if (!string.IsNullOrEmpty(baseOnly) && Directory.Exists(baseOnly) && DirectoryHasCategoryFolders(baseOnly))
+            {
+                rootsOut.Add(baseOnly);
             }
             return rootsOut;
+        }
+
+        private bool IsCategoryFolderName(string folderLeafName)
+        {
+            if (string.IsNullOrWhiteSpace(folderLeafName)) return false;
+            string leafNorm = NormalizeToken(StripOrderPrefix(folderLeafName));
+            if (string.IsNullOrEmpty(leafNorm)) return false;
+            foreach (var cItem in Categories)
+            {
+                if (cItem.FolderName.Equals(folderLeafName, StringComparison.OrdinalIgnoreCase)) return true;
+                if (NormalizeToken(StripOrderPrefix(cItem.FolderName)) == leafNorm) return true;
+                if (NormalizeToken(cItem.NameKo) == leafNorm || NormalizeToken(cItem.NameEn) == leafNorm) return true;
+            }
+            return false;
         }
 
         private string FindCategoryDirInRoot(string rootDir, CategoryDef cat)
@@ -3449,11 +3935,16 @@ ${progInitLines}
 
         private string TryResolveExistingExePath(ProgramDef p)
         {
+            return TryResolveExistingExePathCore(p, false, null);
+        }
+
+        private string TryResolveExistingExePathCore(ProgramDef p, bool exactOnly, HashSet<string> excludedPaths)
+        {
             if (p == null) return null;
             string normExe = NormalizeRelPath(p.ExeName);
             if (!string.IsNullOrEmpty(normExe) && Path.IsPathRooted(normExe) && File.Exists(normExe))
             {
-                return normExe;
+                if (excludedPaths == null || !excludedPaths.Contains(normExe)) return normExe;
             }
 
             string targetLeaf = string.IsNullOrEmpty(normExe) ? "" : Path.GetFileName(normExe);
@@ -3470,40 +3961,16 @@ ${progInitLines}
                     string directCandidate = string.IsNullOrEmpty(normExe) ? "" : Path.Combine(catFolderDir, normExe);
                     if (!string.IsNullOrEmpty(directCandidate) && File.Exists(directCandidate))
                     {
-                        return directCandidate;
+                        if (excludedPaths == null || !excludedPaths.Contains(directCandidate)) return directCandidate;
                     }
 
                     if (!string.IsNullOrEmpty(directCandidate) && Directory.Exists(directCandidate))
                     {
                         string pickedTargetDir = PickBestExecutable(directCandidate, kws, targetStem, 3);
-                        if (!string.IsNullOrEmpty(pickedTargetDir)) return pickedTargetDir;
+                        if (!string.IsNullOrEmpty(pickedTargetDir) && (excludedPaths == null || !excludedPaths.Contains(pickedTargetDir))) return pickedTargetDir;
                     }
 
-                    // Search program subfolders inside category dir (folder-packaged installers or portable folders)
-                    try
-                    {
-                        foreach (string appSubDir in Directory.GetDirectories(catFolderDir))
-                        {
-                            string appSubTok = NormalizeToken(Path.GetFileName(appSubDir));
-                            bool kwSubMatch = false;
-                            foreach (string kwCheck in kws)
-                            {
-                                if (appSubTok == kwCheck || (kwCheck.Length >= 3 && appSubTok.Length >= 3 && (appSubTok.Contains(kwCheck) || kwCheck.Contains(appSubTok))) || (kwCheck.Length == 2 && appSubTok.StartsWith(kwCheck)))
-                                {
-                                    kwSubMatch = true;
-                                    break;
-                                }
-                            }
-                            if (kwSubMatch)
-                            {
-                                string pickedMatchSub = PickBestExecutable(appSubDir, kws, targetStem, 3);
-                                if (!string.IsNullOrEmpty(pickedMatchSub)) return pickedMatchSub;
-                            }
-                        }
-                    }
-                    catch { }
-
-                    // Search all files inside category dir up to depth 3
+                    // Search all files inside own category dir up to depth 3
                     var allCatFiles = new List<string>();
                     CollectExeFilesRecursive(catFolderDir, 0, 3, allCatFiles);
                     if (!string.IsNullOrEmpty(targetLeaf) && !isGenericTarget)
@@ -3511,6 +3978,7 @@ ${progInitLines}
                         string exactFileHit = null;
                         foreach (string cfItem in allCatFiles)
                         {
+                            if (excludedPaths != null && excludedPaths.Contains(cfItem)) continue;
                             if (Path.GetFileName(cfItem).Equals(targetLeaf, StringComparison.OrdinalIgnoreCase))
                             {
                                 exactFileHit = cfItem;
@@ -3520,69 +3988,79 @@ ${progInitLines}
                         if (!string.IsNullOrEmpty(exactFileHit)) return exactFileHit;
                     }
 
-                    string bestCatHit = null;
-                    int bestCatScore = 0;
-                    foreach (string catCand in allCatFiles)
+                    if (!exactOnly)
                     {
-                        if (!MatchesProgramIdentity(catCand, catFolderDir, kws, targetStem, isGenericTarget)) continue;
-                        string catCandRel = GetRelativeSubPath(catFolderDir, catCand);
-                        string catCandLeaf = Path.GetFileName(catCand);
-                        bool claimByOther = false;
-                        foreach (var claimProg in Programs)
+                        // Search program subfolders inside category dir (folder-packaged installers or portable folders)
+                        try
                         {
-                            if (claimProg.Id == p.Id || claimProg.CategoryId != p.CategoryId) continue;
-                            string claimRel = NormalizeRelPath(claimProg.ExeName);
-                            if (string.IsNullOrEmpty(claimRel)) continue;
-                            if (catCandRel.Equals(claimRel, StringComparison.OrdinalIgnoreCase) ||
-                                (!IsGenericEntryName(Path.GetFileNameWithoutExtension(claimRel)) && Path.GetFileName(claimRel).Equals(catCandLeaf, StringComparison.OrdinalIgnoreCase)))
+                            foreach (string appSubDir in Directory.GetDirectories(catFolderDir))
                             {
-                                claimByOther = true;
-                                break;
+                                string appSubLeaf = Path.GetFileName(appSubDir);
+                                string appSubTok = NormalizeToken(appSubLeaf);
+                                if (string.IsNullOrEmpty(appSubTok) || IsGenericEntryName(appSubTok) || NoiseHintTokens.Contains(appSubTok)) continue;
+                                bool kwSubMatch = false;
+                                foreach (string kwCheck in kws)
+                                {
+                                    if (appSubTok == kwCheck || (kwCheck.Length >= 3 && appSubTok.Length >= 3 && appSubTok.Contains(kwCheck)) || (kwCheck.Length == 2 && appSubTok.StartsWith(kwCheck)))
+                                    {
+                                        kwSubMatch = true;
+                                        break;
+                                    }
+                                }
+                                if (kwSubMatch)
+                                {
+                                    string pickedMatchSub = PickBestExecutable(appSubDir, kws, targetStem, 3);
+                                    if (!string.IsNullOrEmpty(pickedMatchSub) && (excludedPaths == null || !excludedPaths.Contains(pickedMatchSub))) return pickedMatchSub;
+                                }
                             }
                         }
-                        if (claimByOther) continue;
+                        catch { }
 
-                        int catCandScore = ScoreExeCandidate(catCand, catFolderDir, kws, isGenericTarget ? "" : targetStem);
-                        if (catCandScore >= 300 && catCandScore > bestCatScore)
+                        string bestCatHit = null;
+                        int bestCatScore = 0;
+                        foreach (string catCand in allCatFiles)
                         {
-                            bestCatScore = catCandScore;
-                            bestCatHit = catCand;
+                            if (excludedPaths != null && excludedPaths.Contains(catCand)) continue;
+                            if (!MatchesProgramIdentity(catCand, catFolderDir, kws, targetStem, isGenericTarget)) continue;
+                            string catCandRel = GetRelativeSubPath(catFolderDir, catCand);
+                            string catCandLeaf = Path.GetFileName(catCand);
+                            bool claimByOther = false;
+                            foreach (var claimProg in Programs)
+                            {
+                                if (claimProg.Id == p.Id || claimProg.CategoryId != p.CategoryId) continue;
+                                string claimRel = NormalizeRelPath(claimProg.ExeName);
+                                if (string.IsNullOrEmpty(claimRel)) continue;
+                                if (catCandRel.Equals(claimRel, StringComparison.OrdinalIgnoreCase) ||
+                                    (!IsGenericEntryName(Path.GetFileNameWithoutExtension(claimRel)) && Path.GetFileName(claimRel).Equals(catCandLeaf, StringComparison.OrdinalIgnoreCase)))
+                                {
+                                    claimByOther = true;
+                                    break;
+                                }
+                            }
+                            if (claimByOther) continue;
+
+                            int catCandScore = ScoreExeCandidate(catCand, catFolderDir, kws, isGenericTarget ? "" : targetStem);
+                            if (catCandScore >= 300 && catCandScore > bestCatScore)
+                            {
+                                bestCatScore = catCandScore;
+                                bestCatHit = catCand;
+                            }
                         }
+                        if (!string.IsNullOrEmpty(bestCatHit)) return bestCatHit;
                     }
-                    if (!string.IsNullOrEmpty(bestCatHit)) return bestCatHit;
                 }
 
-                // Fallback directly under rootCand (single portable or folder placed directly under root)
+                // Fallback directly under rootCand (single portable or uncategorized folder placed directly under root)
                 string rootDirect = string.IsNullOrEmpty(normExe) ? "" : Path.Combine(rootCand, normExe);
-                if (!string.IsNullOrEmpty(rootDirect) && File.Exists(rootDirect)) return rootDirect;
+                if (!string.IsNullOrEmpty(rootDirect) && File.Exists(rootDirect))
+                {
+                    if (excludedPaths == null || !excludedPaths.Contains(rootDirect)) return rootDirect;
+                }
                 if (!string.IsNullOrEmpty(rootDirect) && Directory.Exists(rootDirect))
                 {
                     string pickedRootDirect = PickBestExecutable(rootDirect, kws, targetStem, 3);
-                    if (!string.IsNullOrEmpty(pickedRootDirect)) return pickedRootDirect;
+                    if (!string.IsNullOrEmpty(pickedRootDirect) && (excludedPaths == null || !excludedPaths.Contains(pickedRootDirect))) return pickedRootDirect;
                 }
-
-                try
-                {
-                    foreach (string rootSubDir in Directory.GetDirectories(rootCand))
-                    {
-                        string rootSubTok = NormalizeToken(Path.GetFileName(rootSubDir));
-                        bool rootKwMatch = false;
-                        foreach (string rkItem in kws)
-                        {
-                            if (rootSubTok == rkItem || (rkItem.Length >= 3 && rootSubTok.Length >= 3 && (rootSubTok.Contains(rkItem) || rkItem.Contains(rootSubTok))))
-                            {
-                                rootKwMatch = true;
-                                break;
-                            }
-                        }
-                        if (rootKwMatch)
-                        {
-                            string pickedRootSub = PickBestExecutable(rootSubDir, kws, targetStem, 3);
-                            if (!string.IsNullOrEmpty(pickedRootSub)) return pickedRootSub;
-                        }
-                    }
-                }
-                catch { }
 
                 if (!string.IsNullOrEmpty(targetLeaf) && !isGenericTarget)
                 {
@@ -3591,6 +4069,7 @@ ${progInitLines}
                     string rootExactHit = null;
                     foreach (string rfItem in allRootFiles)
                     {
+                        if (excludedPaths != null && excludedPaths.Contains(rfItem)) continue;
                         if (Path.GetFileName(rfItem).Equals(targetLeaf, StringComparison.OrdinalIgnoreCase))
                         {
                             rootExactHit = rfItem;
@@ -3598,6 +4077,83 @@ ${progInitLines}
                         }
                     }
                     if (!string.IsNullOrEmpty(rootExactHit)) return rootExactHit;
+                }
+
+                if (!exactOnly)
+                {
+                    try
+                    {
+                        foreach (string rootSubDir in Directory.GetDirectories(rootCand))
+                        {
+                            string rootSubLeaf = Path.GetFileName(rootSubDir);
+                            if (IsCategoryFolderName(rootSubLeaf)) continue;
+                            string rootSubTok = NormalizeToken(rootSubLeaf);
+                            if (string.IsNullOrEmpty(rootSubTok) || IsGenericEntryName(rootSubTok) || NoiseHintTokens.Contains(rootSubTok)) continue;
+                            bool rootKwMatch = false;
+                            foreach (string rkItem in kws)
+                            {
+                                if (rootSubTok == rkItem || (rkItem.Length >= 3 && rootSubTok.Length >= 3 && rootSubTok.Contains(rkItem)) || (rkItem.Length == 2 && rootSubTok.StartsWith(rkItem)))
+                                {
+                                    rootKwMatch = true;
+                                    break;
+                                }
+                            }
+                            if (rootKwMatch)
+                            {
+                                string pickedRootSub = PickBestExecutable(rootSubDir, kws, targetStem, 3);
+                                if (!string.IsNullOrEmpty(pickedRootSub) && (excludedPaths == null || !excludedPaths.Contains(pickedRootSub))) return pickedRootSub;
+                            }
+                        }
+                    }
+                    catch { }
+
+                    // Collect ONLY files placed directly in rootCand (depth 0) and inside non-category subfolders under rootCand
+                    var rootDirectAndUncatFiles = new List<string>();
+                    try
+                    {
+                        foreach (string rfDirect in Directory.GetFiles(rootCand))
+                        {
+                            if (HasExecutableExt(rfDirect)) rootDirectAndUncatFiles.Add(rfDirect);
+                        }
+                        foreach (string rcSubDir in Directory.GetDirectories(rootCand))
+                        {
+                            if (IsCategoryFolderName(Path.GetFileName(rcSubDir))) continue;
+                            CollectExeFilesRecursive(rcSubDir, 0, 2, rootDirectAndUncatFiles);
+                        }
+                    }
+                    catch { }
+
+                    string bestRootHit = null;
+                    int bestRootScore = 0;
+                    foreach (string rootCandFile in rootDirectAndUncatFiles)
+                    {
+                        if (excludedPaths != null && excludedPaths.Contains(rootCandFile)) continue;
+                        if (!MatchesProgramIdentity(rootCandFile, rootCand, kws, targetStem, isGenericTarget)) continue;
+                        string rootCandRel = GetRelativeSubPath(rootCand, rootCandFile);
+                        string rootCandLeaf = Path.GetFileName(rootCandFile);
+                        bool rootClaimByOther = false;
+                        foreach (var rootClaimProg in Programs)
+                        {
+                            if (rootClaimProg.Id == p.Id) continue;
+                            string rootClaimRel = NormalizeRelPath(rootClaimProg.ExeName);
+                            if (string.IsNullOrEmpty(rootClaimRel)) continue;
+                            if (rootCandRel.Equals(rootClaimRel, StringComparison.OrdinalIgnoreCase) ||
+                                (!IsGenericEntryName(Path.GetFileNameWithoutExtension(rootClaimRel)) && Path.GetFileName(rootClaimRel).Equals(rootCandLeaf, StringComparison.OrdinalIgnoreCase)))
+                            {
+                                rootClaimByOther = true;
+                                break;
+                            }
+                        }
+                        if (rootClaimByOther) continue;
+
+                        int rootCandScore = ScoreExeCandidate(rootCandFile, rootCand, kws, isGenericTarget ? "" : targetStem);
+                        if (rootCandScore >= 300 && rootCandScore > bestRootScore)
+                        {
+                            bestRootScore = rootCandScore;
+                            bestRootHit = rootCandFile;
+                        }
+                    }
+                    if (!string.IsNullOrEmpty(bestRootHit)) return bestRootHit;
                 }
             }
 
@@ -3613,12 +4169,26 @@ ${progInitLines}
         private void RefreshResolvedPathsCache()
         {
             ResolvedPathCache.Clear();
-            foreach (var p in Programs)
+            var usedResolvedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var pass1Prog in Programs)
             {
-                string resolved = TryResolveExistingExePath(p);
-                if (!string.IsNullOrEmpty(resolved))
+                string pass1Hit = TryResolveExistingExePathCore(pass1Prog, true, usedResolvedPaths);
+                if (!string.IsNullOrEmpty(pass1Hit))
                 {
-                    ResolvedPathCache[p.Id] = resolved;
+                    ResolvedPathCache[pass1Prog.Id] = pass1Hit;
+                    usedResolvedPaths.Add(pass1Hit);
+                }
+            }
+
+            foreach (var pass2Prog in Programs)
+            {
+                if (ResolvedPathCache.ContainsKey(pass2Prog.Id)) continue;
+                string pass2Hit = TryResolveExistingExePathCore(pass2Prog, false, usedResolvedPaths);
+                if (!string.IsNullOrEmpty(pass2Hit))
+                {
+                    ResolvedPathCache[pass2Prog.Id] = pass2Hit;
+                    usedResolvedPaths.Add(pass2Hit);
                 }
             }
         }
@@ -3689,17 +4259,23 @@ ${progInitLines}
         {
             if (targets == null || targets.Count == 0) return;
 
+            RefreshResolvedPathsCache();
             var queueEntries = new List<InstallQueueEntry>();
             for (int tIdx = 0; tIdx < targets.Count; tIdx++)
             {
                 var tProg = targets[tIdx];
-                string resolvedExePath = TryResolveExistingExePath(tProg);
+                string resolvedExePath = null;
+                if (!ResolvedPathCache.TryGetValue(tProg.Id, out resolvedExePath) || string.IsNullOrEmpty(resolvedExePath) || !File.Exists(resolvedExePath))
+                {
+                    resolvedExePath = TryResolveExistingExePath(tProg);
+                }
                 string fallbackExePath = ResolveFallbackExePath(tProg);
                 string shownCmdPath = !string.IsNullOrEmpty(resolvedExePath) ? resolvedExePath : fallbackExePath;
                 string appliedArgs = SilentCheck.Checked ? (tProg.SilentArgs ?? "") : "";
                 string cmdLineText = "\\"" + shownCmdPath + "\\"" + (string.IsNullOrWhiteSpace(appliedArgs) ? "" : " " + appliedArgs.Trim());
                 string progDisplayTitle = IsKorean ? tProg.NameKo : (string.IsNullOrEmpty(tProg.NameEn) ? tProg.NameKo : tProg.NameEn);
 
+                Image qFileIcon = ShouldUseFileIcon(tProg, resolvedExePath) ? FileIconStore.GetFileIcon(resolvedExePath) : null;
                 queueEntries.Add(new InstallQueueEntry
                 {
                     Program = tProg,
@@ -3708,6 +4284,7 @@ ${progInitLines}
                     DisplayName = progDisplayTitle,
                     CommandLine = cmdLineText,
                     Emoji = string.IsNullOrEmpty(tProg.Emoji) ? "\\u2699\\ufe0f" : tProg.Emoji,
+                    IconBitmap = qFileIcon,
                     Status = "queued",
                     ProgressPercent = 0
                 });
@@ -3762,6 +4339,104 @@ ${progInitLines}
 
             int addedFiles = 0;
             int linkedFolders = 0;
+            int removedCount = 0;
+
+            // Prune stale auto-scanned entries whose files/folders were deleted from disk, deduplicate same-file entries, and merge into catalog entries
+            var toRemoveIds = new HashSet<string>(StringComparer.Ordinal);
+            var primaryResolvedById = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var primProg in Programs)
+            {
+                if (IsAutoScannedItem(primProg)) continue;
+                string primResolved = TryResolveExistingExePathCore(primProg, true, null);
+                if (!string.IsNullOrEmpty(primResolved))
+                {
+                    primaryResolvedById[primProg.Id] = primResolved;
+                }
+            }
+
+            var seenAutoResolvedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var autoProg in Programs.ToList())
+            {
+                if (!IsAutoScannedItem(autoProg)) continue;
+                string autoResolved = TryResolveExistingExePathCore(autoProg, true, null);
+                if (string.IsNullOrEmpty(autoResolved))
+                {
+                    toRemoveIds.Add(autoProg.Id);
+                    continue;
+                }
+
+                var autoCat = Categories.FirstOrDefault(c => c.Id == autoProg.CategoryId);
+                string autoCatDir = autoCat != null ? FindCategoryDirInRoot(scanRoot, autoCat) : null;
+                string autoBaseDir = (!string.IsNullOrEmpty(autoCatDir) && Directory.Exists(autoCatDir)) ? autoCatDir : scanRoot;
+                string autoRelSub = GetRelativeSubPath(autoBaseDir, autoResolved);
+                string autoTopSub = autoRelSub.Contains("\\\\") ? autoRelSub.Split('\\\\')[0] : "";
+
+                bool mergedIntoCatalog = false;
+                foreach (var catProg in Programs)
+                {
+                    if (catProg.Id == autoProg.Id || catProg.CategoryId != autoProg.CategoryId) continue;
+                    if (IsAutoScannedItem(catProg)) continue;
+
+                    string catResolvedPath = null;
+                    primaryResolvedById.TryGetValue(catProg.Id, out catResolvedPath);
+                    string catNormRel = NormalizeRelPath(catProg.ExeName);
+
+                    bool sameExactFile =
+                        (!string.IsNullOrEmpty(catResolvedPath) && string.Equals(catResolvedPath, autoResolved, StringComparison.OrdinalIgnoreCase)) ||
+                        (!string.IsNullOrEmpty(catNormRel) && string.Equals(catNormRel, autoRelSub, StringComparison.OrdinalIgnoreCase));
+
+                    if (!sameExactFile && !string.IsNullOrEmpty(autoTopSub) && !string.IsNullOrEmpty(catNormRel) && catNormRel.Contains("\\\\"))
+                    {
+                        string catTopSub = catNormRel.Split('\\\\')[0];
+                        if (string.Equals(catTopSub, autoTopSub, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(catResolvedPath))
+                        {
+                            sameExactFile = true;
+                        }
+                    }
+
+                    if (sameExactFile)
+                    {
+                        toRemoveIds.Add(autoProg.Id);
+                        linkedFolders++;
+                        mergedIntoCatalog = true;
+                        break;
+                    }
+
+                    bool catExactExists = !string.IsNullOrEmpty(catResolvedPath) || (!string.IsNullOrEmpty(catNormRel) && File.Exists(Path.Combine(autoBaseDir, catNormRel)));
+                    if (catExactExists) continue;
+
+                    string catStem = string.IsNullOrEmpty(catNormRel) ? "" : Path.GetFileNameWithoutExtension(catNormRel);
+                    List<string> catKws = BuildKeywords(catProg.NameKo, catProg.NameEn, catStem);
+                    if (MatchesProgramIdentity(autoResolved, autoBaseDir, catKws, catStem, IsGenericEntryName(catStem)))
+                    {
+                        catProg.ExeName = autoRelSub;
+                        primaryResolvedById[catProg.Id] = autoResolved;
+                        toRemoveIds.Add(autoProg.Id);
+                        linkedFolders++;
+                        mergedIntoCatalog = true;
+                        break;
+                    }
+                }
+                if (mergedIntoCatalog) continue;
+
+                string autoDedupKey = (autoProg.CategoryId ?? "") + "|" + autoResolved;
+                if (!seenAutoResolvedSet.Add(autoDedupKey))
+                {
+                    toRemoveIds.Add(autoProg.Id);
+                    continue;
+                }
+
+                autoProg.IsAutoScanned = true;
+                autoProg.UseFileIcon = true;
+                if (autoProg.Emoji == "\\ud83d\\udcbf" || autoProg.Emoji == "\\ud83d\\udcc2" || string.IsNullOrEmpty(autoProg.Emoji))
+                {
+                    autoProg.Emoji = GuessSmartEmoji(autoProg.NameKo, autoProg.ExeName);
+                }
+            }
+            if (toRemoveIds.Count > 0)
+            {
+                removedCount = Programs.RemoveAll(p => toRemoveIds.Contains(p.Id));
+            }
 
             foreach (var subCatDir in Directory.GetDirectories(scanRoot))
             {
@@ -3788,36 +4463,41 @@ ${progInitLines}
                 {
                     if (!HasExecutableExt(directFile)) continue;
                     string directFileName = Path.GetFileName(directFile);
-                    string dfLowerLeaf = (Path.GetFileNameWithoutExtension(directFileName) ?? "").ToLowerInvariant();
-                    bool dfAvoid = false;
-                    foreach (string dfAvoidTok in AvoidFileTokens)
-                    {
-                        if (dfLowerLeaf.Contains(dfAvoidTok))
-                        {
-                            dfAvoid = true;
-                            break;
-                        }
-                    }
-                    if (dfAvoid) continue;
+                    if (IsUnwantedHelperExe(Path.GetFileNameWithoutExtension(directFileName), "")) continue;
 
-                    ProgramDef dfExactProg = Programs.FirstOrDefault(p =>
-                        p.CategoryId == catEntry.Id &&
-                        NormalizeRelPath(p.ExeName).Equals(directFileName, StringComparison.OrdinalIgnoreCase));
-
-                    ProgramDef dfLinkTarget = Programs.FirstOrDefault(dfCand =>
-                    {
-                        if (dfCand.CategoryId != catEntry.Id) return false;
-                        if (dfExactProg != null && dfCand.Id == dfExactProg.Id) return false;
-                        string dfCandRel = NormalizeRelPath(dfCand.ExeName);
-                        if (!string.IsNullOrEmpty(dfCandRel) && File.Exists(Path.Combine(subCatDir, dfCandRel))) return false;
-                        string dfCandStem = string.IsNullOrEmpty(dfCandRel) ? "" : Path.GetFileNameWithoutExtension(dfCandRel);
-                        List<string> dfCandKws = BuildKeywords(dfCand.NameKo, dfCand.NameEn, dfCandStem);
-                        return MatchesProgramIdentity(directFile, subCatDir, dfCandKws, dfCandStem, IsGenericEntryName(dfCandStem));
-                    });
+                    ProgramDef dfExactProg = Programs
+                        .Where(p =>
+                            p.CategoryId == catEntry.Id &&
+                            NormalizeRelPath(p.ExeName).Equals(directFileName, StringComparison.OrdinalIgnoreCase))
+                        .OrderBy(p => IsAutoScannedItem(p) ? 1 : 0)
+                        .FirstOrDefault();
 
                     if (dfExactProg != null)
                     {
-                        if (dfLinkTarget != null && dfExactProg.Emoji == "\\ud83d\\udcbf" && dfLinkTarget.Emoji != "\\ud83d\\udcbf")
+                        removedCount += Programs.RemoveAll(dupP =>
+                            dupP.Id != dfExactProg.Id &&
+                            dupP.CategoryId == catEntry.Id &&
+                            IsAutoScannedItem(dupP) &&
+                            NormalizeRelPath(dupP.ExeName).Equals(directFileName, StringComparison.OrdinalIgnoreCase));
+                    }
+
+                    ProgramDef dfLinkTarget = Programs
+                        .Where(dfCand =>
+                        {
+                            if (dfCand.CategoryId != catEntry.Id) return false;
+                            if (dfExactProg != null && dfCand.Id == dfExactProg.Id) return false;
+                            string dfCandRel = NormalizeRelPath(dfCand.ExeName);
+                            if (!string.IsNullOrEmpty(dfCandRel) && File.Exists(Path.Combine(subCatDir, dfCandRel))) return false;
+                            string dfCandStem = string.IsNullOrEmpty(dfCandRel) ? "" : Path.GetFileNameWithoutExtension(dfCandRel);
+                            List<string> dfCandKws = BuildKeywords(dfCand.NameKo, dfCand.NameEn, dfCandStem);
+                            return MatchesProgramIdentity(directFile, subCatDir, dfCandKws, dfCandStem, IsGenericEntryName(dfCandStem));
+                        })
+                        .OrderBy(dfCand => IsAutoScannedItem(dfCand) ? 1 : 0)
+                        .FirstOrDefault();
+
+                    if (dfExactProg != null)
+                    {
+                        if (dfLinkTarget != null && IsAutoScannedItem(dfExactProg) && !IsAutoScannedItem(dfLinkTarget))
                         {
                             dfLinkTarget.ExeName = directFileName;
                             Programs.Remove(dfExactProg);
@@ -3838,14 +4518,16 @@ ${progInitLines}
                         {
                             Id = "prog-" + Guid.NewGuid().ToString("N").Substring(0, 6),
                             CategoryId = catEntry.Id,
-                            Emoji = "\\ud83d\\udcbf",
+                            Emoji = GuessSmartEmoji(directTitle, directFileName),
                             NameKo = directTitle,
                             NameEn = directTitle,
                             ExeName = directFileName,
                             SilentArgs = "",
                             DescriptionKo = catEntry.FolderName + "\\\\" + directFileName,
                             DescriptionEn = catEntry.FolderName + "\\\\" + directFileName,
-                            Checked = false
+                            Checked = false,
+                            UseFileIcon = true,
+                            IsAutoScanned = true
                         });
                         addedFiles++;
                     }
@@ -3859,24 +4541,60 @@ ${progInitLines}
                     if (string.IsNullOrEmpty(pickedAppExe)) continue;
 
                     string relAppExe = GetRelativeSubPath(subCatDir, pickedAppExe);
-                    bool hasExactFolderProg = Programs.Any(p =>
-                        p.CategoryId == catEntry.Id &&
-                        NormalizeRelPath(p.ExeName).Equals(relAppExe, StringComparison.OrdinalIgnoreCase));
-                    if (hasExactFolderProg) continue;
+                    string subAppPrefix = subAppName + "\\\\";
+                    ProgramDef exactFolderProg = Programs
+                        .Where(p =>
+                            p.CategoryId == catEntry.Id &&
+                            (NormalizeRelPath(p.ExeName).Equals(relAppExe, StringComparison.OrdinalIgnoreCase) ||
+                             (!IsAutoScannedItem(p) && NormalizeRelPath(p.ExeName).StartsWith(subAppPrefix, StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(subCatDir, NormalizeRelPath(p.ExeName))))))
+                        .OrderBy(p => IsAutoScannedItem(p) ? 1 : 0)
+                        .FirstOrDefault();
+
+                    if (exactFolderProg != null)
+                    {
+                        removedCount += Programs.RemoveAll(dupF =>
+                            dupF.Id != exactFolderProg.Id &&
+                            dupF.CategoryId == catEntry.Id &&
+                            IsAutoScannedItem(dupF) &&
+                            (NormalizeRelPath(dupF.ExeName).Equals(relAppExe, StringComparison.OrdinalIgnoreCase) ||
+                             NormalizeRelPath(dupF.ExeName).StartsWith(subAppPrefix, StringComparison.OrdinalIgnoreCase)));
+                    }
 
                     string subAppTok = NormalizeToken(subAppName);
-                    var matchedFolderProg = Programs.FirstOrDefault(p =>
-                    {
-                        if (p.CategoryId != catEntry.Id || subAppTok.Length < 2) return false;
-                        string koTok = NormalizeToken(p.NameKo);
-                        string enTok = NormalizeToken(p.NameEn);
-                        return koTok == subAppTok ||
-                               enTok == subAppTok ||
-                               (koTok.Length >= 2 && (koTok.Contains(subAppTok) || subAppTok.Contains(koTok))) ||
-                               (enTok.Length >= 2 && (enTok.Contains(subAppTok) || subAppTok.Contains(enTok)));
-                    });
+                    ProgramDef matchedFolderProg = Programs
+                        .Where(mfProg =>
+                        {
+                            if (mfProg.CategoryId != catEntry.Id) return false;
+                            if (exactFolderProg != null && mfProg.Id == exactFolderProg.Id) return false;
+                            string mfRel = NormalizeRelPath(mfProg.ExeName);
+                            if (!string.IsNullOrEmpty(mfRel) && File.Exists(Path.Combine(subCatDir, mfRel))) return false;
+                            string koTok = NormalizeToken(mfProg.NameKo);
+                            string enTok = NormalizeToken(mfProg.NameEn);
+                            if (subAppTok.Length >= 2 && (koTok == subAppTok || enTok == subAppTok ||
+                                (koTok.Length >= 3 && subAppTok.Contains(koTok)) ||
+                                (enTok.Length >= 3 && subAppTok.Contains(enTok))))
+                            {
+                                return true;
+                            }
+                            string mfStem = string.IsNullOrEmpty(mfRel) ? "" : Path.GetFileNameWithoutExtension(mfRel);
+                            List<string> mfKws = BuildKeywords(mfProg.NameKo, mfProg.NameEn, mfStem);
+                            return MatchesProgramIdentity(pickedAppExe, subCatDir, mfKws, mfStem, IsGenericEntryName(mfStem));
+                        })
+                        .OrderBy(mfProg => IsAutoScannedItem(mfProg) ? 1 : 0)
+                        .FirstOrDefault();
 
-                    if (matchedFolderProg != null && !File.Exists(Path.Combine(subCatDir, NormalizeRelPath(matchedFolderProg.ExeName))))
+                    if (exactFolderProg != null)
+                    {
+                        if (matchedFolderProg != null && IsAutoScannedItem(exactFolderProg) && !IsAutoScannedItem(matchedFolderProg))
+                        {
+                            matchedFolderProg.ExeName = relAppExe;
+                            Programs.Remove(exactFolderProg);
+                            linkedFolders++;
+                        }
+                        continue;
+                    }
+
+                    if (matchedFolderProg != null)
                     {
                         matchedFolderProg.ExeName = relAppExe;
                         linkedFolders++;
@@ -3887,14 +4605,16 @@ ${progInitLines}
                         {
                             Id = "prog-" + Guid.NewGuid().ToString("N").Substring(0, 6),
                             CategoryId = catEntry.Id,
-                            Emoji = "\\ud83d\\udcc2",
+                            Emoji = GuessSmartEmoji(subAppName, relAppExe),
                             NameKo = subAppName,
                             NameEn = subAppName,
                             ExeName = relAppExe,
                             SilentArgs = "",
                             DescriptionKo = catEntry.FolderName + "\\\\" + relAppExe,
                             DescriptionEn = catEntry.FolderName + "\\\\" + relAppExe,
-                            Checked = false
+                            Checked = false,
+                            UseFileIcon = true,
+                            IsAutoScanned = true
                         });
                         addedFiles++;
                     }
@@ -3902,66 +4622,1092 @@ ${progInitLines}
             }
 
             RefreshResolvedPathsCache();
-            if (!startupOnly)
+            if (!startupOnly || removedCount > 0 || linkedFolders > 0)
             {
                 SaveCatalog();
+            }
+            if (!startupOnly)
+            {
                 RefreshCategories();
                 RefreshGrid();
                 if (StatusLabel != null)
                 {
                     StatusLabel.Text = IsKorean
-                        ? string.Format("폴더 스캔 완료 (+{0}개 추가, {1}개 폴더 연결)", addedFiles, linkedFolders)
-                        : string.Format("Scan complete (+{0} added, {1} folders linked)", addedFiles, linkedFolders);
+                        ? string.Format("폴더 스캔 완료 (+{0}개 추가, {1}개 연결, {2}개 정리, 실행 파일 {3}개 확인)", addedFiles, linkedFolders, removedCount, ResolvedPathCache.Count)
+                        : string.Format("Folder scan complete (+{0} added, {1} linked, {2} cleaned, {3} executables verified)", addedFiles, linkedFolders, removedCount, ResolvedPathCache.Count);
                 }
             }
         }
 
-        private string ShowInputDialog(string prompt, string title, string defaultValue)
+        private void ScanProgramsInRoot()
         {
-            using (var dlg = new Form())
+            if (PathBox != null)
             {
-                dlg.Width = 440;
-                dlg.Height = 176;
-                dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
-                dlg.Text = title;
-                dlg.StartPosition = FormStartPosition.CenterParent;
-                dlg.MaximizeBox = false;
-                dlg.MinimizeBox = false;
-                dlg.BackColor = Palette.Surface;
-                dlg.ForeColor = Palette.FgPrimary;
+                BaseInstallerDir = PathBox.Text;
+            }
+            string spRoot = ResolveRootCandidate(BaseInstallerDir);
+            if (Directory.Exists(spRoot))
+            {
+                ScanDiskFolders(true);
+            }
+            else
+            {
+                RefreshResolvedPathsCache();
+            }
+            RefreshCategories();
+            RefreshGrid();
+            int matchedCount = ResolvedPathCache.Count;
 
-                var lbl = new Label { Left = 16, Top = 14, Width = 390, Text = prompt, ForeColor = Palette.FgPrimary };
-                var tb = new TextBox { Left = 16, Top = 42, Width = 390, Text = defaultValue, BackColor = Palette.InputBg, ForeColor = Palette.FgPrimary };
-                var ok = new EmbossedButton { Text = IsKorean ? "확인" : "OK", Left = 240, Width = 80, Height = 32, Top = 86, DialogResult = DialogResult.OK, Palette = Palette, Variant = 1 };
-                var cancel = new EmbossedButton { Text = IsKorean ? "취소" : "Cancel", Left = 326, Width = 80, Height = 32, Top = 86, DialogResult = DialogResult.Cancel, Palette = Palette, Variant = 0 };
-                dlg.Controls.AddRange(new Control[] { lbl, tb, ok, cancel });
-                dlg.AcceptButton = ok;
-                dlg.CancelButton = cancel;
-                return dlg.ShowDialog(this) == DialogResult.OK ? tb.Text : "";
+            if (StatusLabel != null)
+            {
+                if (!Directory.Exists(spRoot) && GetEffectiveRoots().Count == 0)
+                {
+                    StatusLabel.Text = IsKorean
+                        ? string.Format("루트 경로를 찾을 수 없습니다: {0}", spRoot)
+                        : string.Format("Root path not found: {0}", spRoot);
+                }
+                else if (matchedCount > 0)
+                {
+                    StatusLabel.Text = IsKorean
+                        ? string.Format("프로그램 스캔 완료: {0}/{1}개 실행 파일 확인됨 (초록색 표시)", matchedCount, Programs.Count)
+                        : string.Format("Program scan complete: {0}/{1} installers found (highlighted green)", matchedCount, Programs.Count);
+                }
+                else
+                {
+                    StatusLabel.Text = IsKorean
+                        ? string.Format("프로그램 스캔 완료: 일치하는 실행 파일 없음 ({0})", spRoot)
+                        : string.Format("Program scan complete: no matching installers found ({0})", spRoot);
+                }
             }
         }
 
-        private void PromptAddCategory()
+        private sealed class StyledModalForm : Form
         {
-            string name = ShowInputDialog(IsKorean ? "새 서브폴더 이름을 입력하세요 (예: 7. 개발도구)" : "Enter new subfolder name (e.g. 7. DevTools)", IsKorean ? "서브폴더 추가" : "Add Subfolder", (Categories.Count + 1) + ". NewFolder");
-            if (string.IsNullOrWhiteSpace(name)) return;
-            Categories.Add(new CategoryDef { Id = "cat-" + Guid.NewGuid().ToString("N").Substring(0, 6), Order = Categories.Count + 1, Emoji = "\\ud83d\\udcc1", FolderName = name.Trim(), NameKo = name.Trim(), NameEn = name.Trim() });
-            Directory.CreateDirectory(Path.Combine(ResolveRootCandidate(BaseInstallerDir), name.Trim()));
-            SaveCatalog();
-            RefreshCategories();
+            public StyledModalForm()
+            {
+                DoubleBuffered = true;
+            }
         }
 
-        private void PromptAddProgram()
+        private sealed class CategoryComboChoice
         {
-            if (Categories.Count == 0) return;
-            string targetCatId = ActiveCategoryId == "all" ? Categories[0].Id : ActiveCategoryId;
-            string exe = ShowInputDialog(IsKorean ? "실행 파일명 또는 폴더\\\\실행파일을 입력하세요 (예: 포토샵\\\\Set-up.exe)" : "Enter executable or folder\\\\setup (e.g. Photoshop\\\\Set-up.exe)", IsKorean ? "프로그램 추가" : "Add Program", "Setup.exe");
-            if (string.IsNullOrWhiteSpace(exe)) return;
-            string normEntered = NormalizeRelPath(exe);
-            string title = HasExecutableExt(normEntered) ? Path.GetFileNameWithoutExtension(normEntered) : normEntered;
-            Programs.Add(new ProgramDef { Id = "prog-" + Guid.NewGuid().ToString("N").Substring(0, 6), CategoryId = targetCatId, Emoji = "\\u2699\\ufe0f", NameKo = title, NameEn = title, ExeName = normEntered, SilentArgs = "/S", Checked = true });
-            SaveCatalog();
-            RefreshGrid();
+            public string Id;
+            public string Emoji;
+            public string Label;
+            public override string ToString() { return Label; }
+        }
+
+        private static void AttachModalDrag(Control dragHandle, Form modalDlg)
+        {
+            if (dragHandle == null || modalDlg == null) return;
+            bool isDragging = false;
+            Point dragOrigin = Point.Empty;
+            dragHandle.MouseDown += (s, e) =>
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    isDragging = true;
+                    dragOrigin = new Point(e.X, e.Y);
+                }
+            };
+            dragHandle.MouseMove += (s, e) =>
+            {
+                if (isDragging)
+                {
+                    Point curScr = dragHandle.PointToScreen(e.Location);
+                    Point formOffset = modalDlg.PointToClient(dragHandle.PointToScreen(dragOrigin));
+                    modalDlg.Location = new Point(curScr.X - formOffset.X, curScr.Y - formOffset.Y);
+                }
+            };
+            dragHandle.MouseUp += (s, e) => { isDragging = false; };
+        }
+
+        private Form CreateStyledModalBase(int modalW, int modalH, string titleText, out Panel headerHost, out EmbossedButton closeXBtn)
+        {
+            var dlgForm = new StyledModalForm
+            {
+                Width = modalW,
+                Height = modalH,
+                FormBorderStyle = FormBorderStyle.None,
+                StartPosition = FormStartPosition.CenterParent,
+                ShowInTaskbar = false,
+                BackColor = Palette.Surface,
+                ForeColor = Palette.FgPrimary,
+                Font = Font
+            };
+            dlgForm.Region = new Region(GdiHelper.RoundedRect(new Rectangle(0, 0, modalW, modalH), 12));
+            dlgForm.Paint += (s, e) =>
+            {
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                Rectangle outerRect = new Rectangle(0, 0, dlgForm.ClientSize.Width - 1, dlgForm.ClientSize.Height - 1);
+                using (var borderPath = GdiHelper.RoundedRect(outerRect, 12))
+                using (var borderPen = new Pen(Palette.Border, 1.4f))
+                {
+                    e.Graphics.DrawPath(borderPen, borderPath);
+                }
+            };
+
+            var hdrPanel = new Panel
+            {
+                Left = 1,
+                Top = 1,
+                Width = modalW - 2,
+                Height = 56,
+                BackColor = Palette.TableHead
+            };
+            hdrPanel.Paint += (s, e) =>
+            {
+                using (var hdrSep = new Pen(Palette.BorderSoft, 1f))
+                {
+                    e.Graphics.DrawLine(hdrSep, 0, hdrPanel.Height - 1, hdrPanel.Width, hdrPanel.Height - 1);
+                }
+            };
+            var hdrTitleLbl = new Label
+            {
+                Left = 22,
+                Top = 16,
+                Width = modalW - 92,
+                Height = 26,
+                BackColor = Palette.TableHead,
+                ForeColor = Palette.FgPrimary,
+                Font = new Font("Malgun Gothic", 11.5f, FontStyle.Bold),
+                Text = titleText
+            };
+            var xBtn = new EmbossedButton
+            {
+                Left = modalW - 56,
+                Top = 12,
+                Width = 34,
+                Height = 32,
+                Radius = 8,
+                Palette = Palette,
+                Variant = 0,
+                Font = BoldUiFont,
+                Text = "\\u00d7",
+                DialogResult = DialogResult.Cancel
+            };
+            xBtn.Click += (s, e) =>
+            {
+                dlgForm.DialogResult = DialogResult.Cancel;
+                dlgForm.Close();
+            };
+            hdrPanel.Controls.AddRange(new Control[] { hdrTitleLbl, xBtn });
+            AttachModalDrag(hdrPanel, dlgForm);
+            AttachModalDrag(hdrTitleLbl, dlgForm);
+            dlgForm.Controls.Add(hdrPanel);
+
+            headerHost = hdrPanel;
+            closeXBtn = xBtn;
+            return dlgForm;
+        }
+
+        private EmbossedPanel CreateStyledInputWell(int x, int y, int w, int h, string initialText, Font tbFont, out TextBox innerTb)
+        {
+            var wellPanel = new EmbossedPanel
+            {
+                Left = x,
+                Top = y,
+                Width = w,
+                Height = h,
+                IsWell = true,
+                Radius = 8,
+                Palette = Palette,
+                ZoneColor = Palette.InputBg,
+                CustomBorder = Palette.Border
+            };
+            var textCtrl = new TextBox
+            {
+                Left = 11,
+                Top = Math.Max(6, (h - 19) / 2),
+                Width = Math.Max(20, w - 22),
+                BorderStyle = BorderStyle.None,
+                BackColor = Palette.InputBg,
+                ForeColor = Palette.FgPrimary,
+                Font = tbFont ?? Font,
+                Text = initialText ?? ""
+            };
+            wellPanel.Click += (s, e) => textCtrl.Focus();
+            wellPanel.Controls.Add(textCtrl);
+            innerTb = textCtrl;
+            return wellPanel;
+        }
+
+        private void ShowStyledAlertDialog(IWin32Window owner, string titleText, string msgText)
+        {
+            Panel alHdr;
+            EmbossedButton alCloseX;
+            using (var alDlg = CreateStyledModalBase(430, 216, titleText, out alHdr, out alCloseX))
+            {
+                var alIconWell = new EmbossedPanel
+                {
+                    Left = 24,
+                    Top = 78,
+                    Width = 44,
+                    Height = 44,
+                    IsWell = true,
+                    Radius = 10,
+                    Palette = Palette,
+                    ZoneColor = Palette.AmberBadgeBg,
+                    CustomBorder = Palette.AmberBadgeBorder,
+                    IconEmoji = "\\u26a0\\ufe0f",
+                    IconSize = 24
+                };
+                var alMsgLbl = new Label
+                {
+                    Left = 82,
+                    Top = 78,
+                    Width = 324,
+                    Height = 56,
+                    BackColor = Palette.Surface,
+                    ForeColor = Palette.FgPrimary,
+                    Font = Font,
+                    Text = msgText
+                };
+                var alOkBtn = new EmbossedButton
+                {
+                    Left = 316,
+                    Top = 158,
+                    Width = 90,
+                    Height = 36,
+                    Radius = 8,
+                    Palette = Palette,
+                    Variant = 1,
+                    Font = BoldUiFont,
+                    Text = IsKorean ? "확인" : "OK",
+                    DialogResult = DialogResult.OK
+                };
+                alOkBtn.Click += (s, e) =>
+                {
+                    alDlg.DialogResult = DialogResult.OK;
+                    alDlg.Close();
+                };
+                alDlg.Controls.AddRange(new Control[] { alIconWell, alMsgLbl, alOkBtn });
+                alDlg.AcceptButton = alOkBtn;
+                alDlg.CancelButton = alCloseX;
+                alDlg.ShowDialog(owner ?? this);
+            }
+        }
+
+        private bool ShowStyledConfirmDialog(IWin32Window owner, string titleText, string msgText, string confirmText, bool isDanger)
+        {
+            Panel cfHdr;
+            EmbossedButton cfCloseX;
+            using (var cfDlg = CreateStyledModalBase(448, 224, titleText, out cfHdr, out cfCloseX))
+            {
+                bool cfDark = (Palette.Canvas.R < 100);
+                var cfIconWell = new EmbossedPanel
+                {
+                    Left = 24,
+                    Top = 78,
+                    Width = 46,
+                    Height = 46,
+                    IsWell = true,
+                    Radius = 10,
+                    Palette = Palette,
+                    ZoneColor = isDanger ? (cfDark ? Color.FromArgb(44, 18, 28) : Color.FromArgb(255, 241, 242)) : Palette.TintSky,
+                    CustomBorder = isDanger ? (cfDark ? Color.FromArgb(159, 58, 76) : Color.FromArgb(252, 165, 165)) : Palette.Border,
+                    IconEmoji = isDanger ? "\\ud83d\\uddd1\\ufe0f" : "\\u2753",
+                    IconSize = 24
+                };
+                var cfMsgLbl = new Label
+                {
+                    Left = 84,
+                    Top = 78,
+                    Width = 340,
+                    Height = 62,
+                    BackColor = Palette.Surface,
+                    ForeColor = Palette.FgPrimary,
+                    Font = Font,
+                    Text = msgText
+                };
+                var cfCancelBtn = new EmbossedButton
+                {
+                    Left = 238,
+                    Top = 166,
+                    Width = 88,
+                    Height = 36,
+                    Radius = 8,
+                    Palette = Palette,
+                    Variant = 0,
+                    Font = BoldUiFont,
+                    Text = IsKorean ? "취소" : "Cancel",
+                    DialogResult = DialogResult.Cancel
+                };
+                cfCancelBtn.Click += (s, e) =>
+                {
+                    cfDlg.DialogResult = DialogResult.Cancel;
+                    cfDlg.Close();
+                };
+                var cfOkBtn = new EmbossedButton
+                {
+                    Left = 336,
+                    Top = 166,
+                    Width = 88,
+                    Height = 36,
+                    Radius = 8,
+                    Palette = Palette,
+                    Variant = isDanger ? 7 : 1,
+                    Font = BoldUiFont,
+                    Text = confirmText,
+                    DialogResult = DialogResult.OK
+                };
+                cfOkBtn.Click += (s, e) =>
+                {
+                    cfDlg.DialogResult = DialogResult.OK;
+                    cfDlg.Close();
+                };
+                cfDlg.Controls.AddRange(new Control[] { cfIconWell, cfMsgLbl, cfCancelBtn, cfOkBtn });
+                cfDlg.AcceptButton = cfOkBtn;
+                cfDlg.CancelButton = cfCancelBtn;
+                return cfDlg.ShowDialog(owner ?? this) == DialogResult.OK;
+            }
+        }
+
+        private void ShowCategoryEditDialog(CategoryDef editCat)
+        {
+            if (editCat == null) return;
+            Panel ceHdrPanel;
+            EmbossedButton ceCloseXBtn;
+            using (var ceDlg = CreateStyledModalBase(540, 514, IsKorean ? "서브폴더 편집" : "Edit Subfolder", out ceHdrPanel, out ceCloseXBtn))
+            {
+                string ceCurrentEmoji = string.IsNullOrEmpty(editCat.Emoji) ? "\\ud83d\\udcc1" : editCat.Emoji;
+
+                var ceEmojiLbl = new Label { Left = 24, Top = 74, Width = 128, Height = 18, Text = IsKorean ? "아이콘 이모지" : "Icon Emoji", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
+                var ceEmojiWell = new EmbossedPanel
+                {
+                    Left = 24,
+                    Top = 96,
+                    Width = 128,
+                    Height = 38,
+                    IsWell = true,
+                    Radius = 8,
+                    Palette = Palette,
+                    ZoneColor = Palette.InputBg,
+                    CustomBorder = Palette.Border,
+                    IconEmoji = ceCurrentEmoji,
+                    IconSize = 22,
+                    Cursor = Cursors.Hand
+                };
+                var ceEmojiTb = new TextBox
+                {
+                    Left = 10,
+                    Top = 8,
+                    Width = 108,
+                    BorderStyle = BorderStyle.None,
+                    TextAlign = HorizontalAlignment.Center,
+                    BackColor = Palette.InputBg,
+                    ForeColor = Palette.FgPrimary,
+                    Font = EmojiFont,
+                    Text = ceCurrentEmoji,
+                    Visible = false
+                };
+                ceEmojiWell.Controls.Add(ceEmojiTb);
+
+                var ceOrderLbl = new Label { Left = 164, Top = 74, Width = 112, Height = 18, Text = IsKorean ? "정렬 번호" : "Order", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
+                TextBox ceOrderTb;
+                var ceOrderWell = CreateStyledInputWell(164, 96, 112, 38, Math.Max(1, Math.Min(999, editCat.Order)).ToString(), new Font("Malgun Gothic", 9.5f), out ceOrderTb);
+
+                var ceFolderLbl = new Label { Left = 288, Top = 74, Width = 228, Height = 18, Text = IsKorean ? "실제 폴더명 (드라이브 하위 폴더) *" : "Disk Subfolder Name *", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
+                TextBox ceFolderTb;
+                var ceFolderWell = CreateStyledInputWell(288, 96, 228, 38, editCat.FolderName ?? "", Font, out ceFolderTb);
+
+                string[] ceEmojiPresets = new string[]
+                {
+                    "\\ud83c\\udf10", "\\ud83e\\udde9", "\\ud83d\\udcc4", "\\ud83c\\udfa8", "\\ud83d\\udda5\\ufe0f", "\\ud83e\\uddf0",
+                    "\\ud83d\\udcbb", "\\ud83d\\udee1\\ufe0f", "\\ud83c\\udfae", "\\ud83d\\udcc1", "\\u2699\\ufe0f", "\\ud83e\\ude9f",
+                    "\\ud83d\\ude80", "\\ud83c\\udfac", "\\ud83d\\udd0a", "\\ud83d\\udcac", "\\ud83d\\udd12", "\\u2601\\ufe0f",
+                    "\\ud83d\\udee0\\ufe0f", "\\ud83d\\udce6", "\\ud83e\\uddea", "\\ud83d\\udcda", "\\ud83d\\udd0c", "\\ud83d\\udcbf"
+                };
+                var cePresetBtns = new List<EmbossedButton>();
+                Action<string> ceSyncEmojiSelection = (nextEm) =>
+                {
+                    ceCurrentEmoji = string.IsNullOrWhiteSpace(nextEm) ? "\\ud83d\\udcc1" : nextEm.Trim();
+                    ceEmojiWell.IconEmoji = ceCurrentEmoji;
+                    ceEmojiWell.Invalidate();
+                    if (ceEmojiTb.Text != ceCurrentEmoji) ceEmojiTb.Text = ceCurrentEmoji;
+                    foreach (var pBtn in cePresetBtns)
+                    {
+                        pBtn.IsSelected = string.Equals(pBtn.IconEmoji, ceCurrentEmoji, StringComparison.Ordinal);
+                        pBtn.Invalidate();
+                    }
+                };
+                ceEmojiWell.Click += (s, e) =>
+                {
+                    ceEmojiTb.Visible = true;
+                    ceEmojiTb.Focus();
+                    ceEmojiTb.SelectAll();
+                };
+                ceEmojiTb.Leave += (s, e) =>
+                {
+                    ceSyncEmojiSelection(ceEmojiTb.Text);
+                    ceEmojiTb.Visible = false;
+                };
+                ceEmojiTb.KeyDown += (s, e) =>
+                {
+                    if (e.KeyCode == Keys.Enter)
+                    {
+                        ceSyncEmojiSelection(ceEmojiTb.Text);
+                        ceEmojiTb.Visible = false;
+                        e.Handled = true;
+                        e.SuppressKeyPress = true;
+                    }
+                };
+
+                for (int ceIdx = 0; ceIdx < ceEmojiPresets.Length; ceIdx++)
+                {
+                    string cePresetEm = ceEmojiPresets[ceIdx];
+                    int ceCol = ceIdx % 12;
+                    int ceRow = ceIdx / 12;
+                    var cePreBtn = new EmbossedButton
+                    {
+                        Left = 24 + ceCol * 41,
+                        Top = 146 + ceRow * 40,
+                        Width = 35,
+                        Height = 34,
+                        Radius = 8,
+                        Palette = Palette,
+                        Variant = 0,
+                        IconEmoji = cePresetEm,
+                        IconSize = 18,
+                        IsSelected = string.Equals(cePresetEm, ceCurrentEmoji, StringComparison.Ordinal),
+                        Text = ""
+                    };
+                    cePreBtn.Click += (s, e) =>
+                    {
+                        var clickedCeBtn = s as EmbossedButton;
+                        ceEmojiTb.Visible = false;
+                        if (clickedCeBtn != null) ceSyncEmojiSelection(clickedCeBtn.IconEmoji);
+                    };
+                    cePresetBtns.Add(cePreBtn);
+                    ceDlg.Controls.Add(cePreBtn);
+                }
+
+                var ceNameKoLbl = new Label { Left = 24, Top = 240, Width = 239, Height = 18, Text = IsKorean ? "분류명 (한글) *" : "Name (Korean) *", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
+                TextBox ceNameKoTb;
+                var ceNameKoWell = CreateStyledInputWell(24, 262, 239, 38, editCat.NameKo ?? "", Font, out ceNameKoTb);
+
+                var ceNameEnLbl = new Label { Left = 277, Top = 240, Width = 239, Height = 18, Text = IsKorean ? "분류명 (영문)" : "Name (English)", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
+                TextBox ceNameEnTb;
+                var ceNameEnWell = CreateStyledInputWell(277, 262, 239, 38, editCat.NameEn ?? "", Font, out ceNameEnTb);
+
+                var ceDescKoLbl = new Label { Left = 24, Top = 316, Width = 239, Height = 18, Text = IsKorean ? "설명 (한글)" : "Description (Korean)", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
+                TextBox ceDescKoTb;
+                var ceDescKoWell = CreateStyledInputWell(24, 338, 239, 38, editCat.DescriptionKo ?? "", Font, out ceDescKoTb);
+
+                var ceDescEnLbl = new Label { Left = 277, Top = 316, Width = 239, Height = 18, Text = IsKorean ? "설명 (영문)" : "Description (English)", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
+                TextBox ceDescEnTb;
+                var ceDescEnWell = CreateStyledInputWell(277, 338, 239, 38, editCat.DescriptionEn ?? "", Font, out ceDescEnTb);
+
+                var ceHintLbl = new Label
+                {
+                    Left = 24,
+                    Top = 388,
+                    Width = 492,
+                    Height = 32,
+                    BackColor = Palette.Surface,
+                    ForeColor = Palette.FgSecondary,
+                    Font = SubUiFont,
+                    Text = IsKorean
+                        ? "실제 폴더명을 변경하면 현재 루트 경로에 해당 폴더가 있을 경우 폴더 이름도 함께 바뀝니다."
+                        : "Changing Actual Folder renames the matching directory under the root path if it exists."
+                };
+
+                var ceDelBtn = new EmbossedButton
+                {
+                    Left = 24,
+                    Top = 456,
+                    Width = 104,
+                    Height = 36,
+                    Radius = 8,
+                    Palette = Palette,
+                    Variant = 7,
+                    IconEmoji = "\\ud83d\\uddd1\\ufe0f",
+                    IconSize = 15,
+                    Text = IsKorean ? "삭제" : "Delete",
+                    Font = BoldUiFont
+                };
+                var ceCancelBtn = new EmbossedButton
+                {
+                    Left = 342,
+                    Top = 456,
+                    Width = 82,
+                    Height = 36,
+                    Radius = 8,
+                    Palette = Palette,
+                    Variant = 0,
+                    Font = BoldUiFont,
+                    Text = IsKorean ? "취소" : "Cancel",
+                    DialogResult = DialogResult.Cancel
+                };
+                var ceSaveBtn = new EmbossedButton
+                {
+                    Left = 434,
+                    Top = 456,
+                    Width = 82,
+                    Height = 36,
+                    Radius = 8,
+                    Palette = Palette,
+                    Variant = 1,
+                    Text = IsKorean ? "저장" : "Save",
+                    Font = BoldUiFont
+                };
+
+                bool ceShouldSave = false;
+                bool ceShouldDelete = false;
+                ceSaveBtn.Click += (s, e) =>
+                {
+                    if (ceEmojiTb.Visible)
+                    {
+                        ceSyncEmojiSelection(ceEmojiTb.Text);
+                        ceEmojiTb.Visible = false;
+                    }
+                    if (string.IsNullOrWhiteSpace(ceFolderTb.Text) || string.IsNullOrWhiteSpace(ceNameKoTb.Text))
+                    {
+                        ShowStyledAlertDialog(
+                            ceDlg,
+                            IsKorean ? "입력 확인" : "Required Fields",
+                            IsKorean ? "실제 폴더명과 분류명(한글)을 모두 입력하세요." : "Please enter both subfolder name and Korean display name."
+                        );
+                        return;
+                    }
+                    ceShouldSave = true;
+                    ceDlg.DialogResult = DialogResult.OK;
+                    ceDlg.Close();
+                };
+                ceDelBtn.Click += (s, e) =>
+                {
+                    int ceChildCnt = Programs.Count(p => p.CategoryId == editCat.Id);
+                    string ceDisp = IsKorean ? editCat.NameKo : (string.IsNullOrEmpty(editCat.NameEn) ? editCat.NameKo : editCat.NameEn);
+                    string ceDelMsg = IsKorean
+                        ? string.Format("'{0}' 서브폴더와 포함된 프로그램 {1}개를 목록에서 삭제하시겠습니까?", ceDisp, ceChildCnt)
+                        : string.Format("Delete subfolder '{0}' and its {1} listed programs?", ceDisp, ceChildCnt);
+                    if (ShowStyledConfirmDialog(ceDlg, IsKorean ? "서브폴더 삭제" : "Delete Subfolder", ceDelMsg, IsKorean ? "삭제" : "Delete", true))
+                    {
+                        ceShouldDelete = true;
+                        ceDlg.DialogResult = DialogResult.Abort;
+                        ceDlg.Close();
+                    }
+                };
+
+                ceDlg.Controls.AddRange(new Control[]
+                {
+                    ceEmojiLbl, ceEmojiWell, ceOrderLbl, ceOrderWell, ceFolderLbl, ceFolderWell,
+                    ceNameKoLbl, ceNameKoWell, ceNameEnLbl, ceNameEnWell,
+                    ceDescKoLbl, ceDescKoWell, ceDescEnLbl, ceDescEnWell, ceHintLbl,
+                    ceDelBtn, ceCancelBtn, ceSaveBtn
+                });
+                ceDlg.AcceptButton = ceSaveBtn;
+                ceDlg.CancelButton = ceCancelBtn;
+                ceDlg.ShowDialog(this);
+
+                if (ceShouldDelete)
+                {
+                    string ceRemovedName = IsKorean ? editCat.NameKo : (string.IsNullOrEmpty(editCat.NameEn) ? editCat.NameKo : editCat.NameEn);
+                    Programs.RemoveAll(p => p.CategoryId == editCat.Id);
+                    Categories.Remove(editCat);
+                    if (ActiveCategoryId == editCat.Id) ActiveCategoryId = "all";
+                    RefreshResolvedPathsCache();
+                    SaveCatalog();
+                    RefreshCategories();
+                    RefreshGrid();
+                    if (StatusLabel != null)
+                    {
+                        StatusLabel.Text = IsKorean
+                            ? string.Format("'{0}' 서브폴더가 삭제되었습니다.", ceRemovedName)
+                            : string.Format("Deleted subfolder '{0}'.", ceRemovedName);
+                    }
+                }
+                else if (ceShouldSave)
+                {
+                    string ceOldFolder = (editCat.FolderName ?? "").Trim();
+                    string ceNewFolder = ceFolderTb.Text.Trim();
+                    if (!string.Equals(ceOldFolder, ceNewFolder, StringComparison.OrdinalIgnoreCase))
+                    {
+                        try
+                        {
+                            string ceRootDir = ResolveRootCandidate(BaseInstallerDir);
+                            string ceOldPath = Path.Combine(ceRootDir, ceOldFolder);
+                            string ceNewPath = Path.Combine(ceRootDir, ceNewFolder);
+                            if (!string.IsNullOrEmpty(ceOldFolder) && Directory.Exists(ceOldPath) && !Directory.Exists(ceNewPath))
+                            {
+                                Directory.Move(ceOldPath, ceNewPath);
+                            }
+                        }
+                        catch { }
+                    }
+                    int ceParsedOrder = editCat.Order;
+                    if (!int.TryParse((ceOrderTb.Text ?? "").Trim(), out ceParsedOrder))
+                    {
+                        ceParsedOrder = editCat.Order;
+                    }
+                    editCat.Emoji = string.IsNullOrWhiteSpace(ceCurrentEmoji) ? "\\ud83d\\udcc1" : ceCurrentEmoji.Trim();
+                    editCat.Order = Math.Max(1, Math.Min(999, ceParsedOrder));
+                    editCat.FolderName = ceNewFolder;
+                    editCat.NameKo = ceNameKoTb.Text.Trim();
+                    editCat.NameEn = string.IsNullOrWhiteSpace(ceNameEnTb.Text) ? editCat.NameKo : ceNameEnTb.Text.Trim();
+                    editCat.DescriptionKo = (ceDescKoTb.Text ?? "").Trim();
+                    editCat.DescriptionEn = (ceDescEnTb.Text ?? "").Trim();
+                    var ceSortedCats = Categories.OrderBy(x => x.Order).ToList();
+                    Categories.Clear();
+                    Categories.AddRange(ceSortedCats);
+                    RefreshResolvedPathsCache();
+                    SaveCatalog();
+                    RefreshCategories();
+                    RefreshGrid();
+                    if (StatusLabel != null)
+                    {
+                        StatusLabel.Text = IsKorean
+                            ? string.Format("'{0}' 서브폴더 정보가 저장되었습니다.", editCat.NameKo)
+                            : string.Format("Saved subfolder '{0}'.", editCat.NameEn);
+                    }
+                }
+            }
+        }
+
+        private void ShowProgramEditDialog(ProgramDef editProg)
+        {
+            if (editProg == null) return;
+            Panel peHdrPanel;
+            EmbossedButton peCloseXBtn;
+            using (var peDlg = CreateStyledModalBase(560, 624, IsKorean ? "프로그램 편집" : "Edit Program", out peHdrPanel, out peCloseXBtn))
+            {
+                string peCurrentEmoji = string.IsNullOrEmpty(editProg.Emoji) ? "\\u2699\\ufe0f" : editProg.Emoji;
+                bool peUseFileIcon = editProg.UseFileIcon || editProg.Emoji == "\\ud83d\\udcbf" || editProg.Emoji == "\\ud83d\\udcc2";
+                string peInitResolvedExe = null;
+                ResolvedPathCache.TryGetValue(editProg.Id, out peInitResolvedExe);
+
+                var peEmojiLbl = new Label { Left = 24, Top = 74, Width = 104, Height = 18, Text = IsKorean ? "아이콘 / 이모지" : "Icon / Emoji", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
+                var peEmojiWell = new EmbossedPanel
+                {
+                    Left = 24,
+                    Top = 96,
+                    Width = 104,
+                    Height = 38,
+                    IsWell = true,
+                    Radius = 8,
+                    Palette = Palette,
+                    ZoneColor = Palette.InputBg,
+                    CustomBorder = Palette.Border,
+                    IconEmoji = peCurrentEmoji,
+                    IconBitmap = peUseFileIcon ? FileIconStore.GetFileIcon(peInitResolvedExe) : null,
+                    IconSize = 22,
+                    Cursor = Cursors.Hand
+                };
+                var peEmojiTb = new TextBox
+                {
+                    Left = 8,
+                    Top = 8,
+                    Width = 88,
+                    BorderStyle = BorderStyle.None,
+                    TextAlign = HorizontalAlignment.Center,
+                    BackColor = Palette.InputBg,
+                    ForeColor = Palette.FgPrimary,
+                    Font = EmojiFont,
+                    Text = peCurrentEmoji,
+                    Visible = false
+                };
+                peEmojiWell.Controls.Add(peEmojiTb);
+
+                var peFileIconBtn = new EmbossedButton
+                {
+                    Left = 136,
+                    Top = 96,
+                    Width = 112,
+                    Height = 38,
+                    Radius = 8,
+                    Palette = Palette,
+                    Variant = 0,
+                    IsSelected = peUseFileIcon,
+                    IconEmoji = "\\ud83d\\uddbc\\ufe0f",
+                    IconSize = 15,
+                    Font = BoldUiFont,
+                    Text = IsKorean ? "파일 아이콘" : "File Icon"
+                };
+
+                var peCatLbl = new Label { Left = 260, Top = 74, Width = 276, Height = 18, Text = IsKorean ? "소속 서브폴더 *" : "Subfolder *", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
+                var peCatWell = new EmbossedPanel
+                {
+                    Left = 260,
+                    Top = 96,
+                    Width = 276,
+                    Height = 38,
+                    IsWell = true,
+                    Radius = 8,
+                    Palette = Palette,
+                    ZoneColor = Palette.InputBg,
+                    CustomBorder = Palette.Border
+                };
+                var peCatClip = new Panel
+                {
+                    Left = 6,
+                    Top = 5,
+                    Width = 264,
+                    Height = 28,
+                    BackColor = Palette.InputBg
+                };
+                var peCatCombo = new ComboBox
+                {
+                    Left = -1,
+                    Top = -1,
+                    Width = 266,
+                    Height = 30,
+                    DropDownStyle = ComboBoxStyle.DropDownList,
+                    DrawMode = DrawMode.OwnerDrawFixed,
+                    ItemHeight = 28,
+                    FlatStyle = FlatStyle.Flat,
+                    IntegralHeight = false,
+                    BackColor = Palette.InputBg,
+                    ForeColor = Palette.FgPrimary,
+                    Font = Font
+                };
+                peCatCombo.DrawItem += (s, e) =>
+                {
+                    if (e.Index < 0 || e.Index >= peCatCombo.Items.Count) return;
+                    var cbChoice = peCatCombo.Items[e.Index] as CategoryComboChoice;
+                    if (cbChoice == null) return;
+                    bool cbSel = ((e.State & DrawItemState.Selected) == DrawItemState.Selected) && ((e.State & DrawItemState.ComboBoxEdit) != DrawItemState.ComboBoxEdit);
+                    Color cbBg = cbSel ? Palette.TintSky : Palette.InputBg;
+                    using (var cbBgBrush = new SolidBrush(cbBg))
+                    {
+                        e.Graphics.FillRectangle(cbBgBrush, e.Bounds);
+                    }
+                    Rectangle cbEmRect = new Rectangle(e.Bounds.Left + 6, e.Bounds.Top + (e.Bounds.Height - 16) / 2, 16, 16);
+                    ColorEmojiStore.DrawEmoji(e.Graphics, cbChoice.Emoji, cbEmRect, EmojiFont, Palette.FgPrimary);
+                    Rectangle cbTxtRect = new Rectangle(e.Bounds.Left + 28, e.Bounds.Top, Math.Max(10, e.Bounds.Width - 32), e.Bounds.Height);
+                    TextRenderer.DrawText(e.Graphics, cbChoice.Label, Font, cbTxtRect, cbSel ? Palette.AccentBlue : Palette.FgPrimary, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                };
+                int peSelectedIdx = 0;
+                var peOrderedCats = Categories.OrderBy(c => c.Order).ToList();
+                for (int peIdx = 0; peIdx < peOrderedCats.Count; peIdx++)
+                {
+                    var peCatObj = peOrderedCats[peIdx];
+                    string peCatDispName = IsKorean ? peCatObj.NameKo : (string.IsNullOrEmpty(peCatObj.NameEn) ? peCatObj.NameKo : peCatObj.NameEn);
+                    peCatCombo.Items.Add(new CategoryComboChoice
+                    {
+                        Id = peCatObj.Id,
+                        Emoji = string.IsNullOrEmpty(peCatObj.Emoji) ? "\\ud83d\\udcc1" : peCatObj.Emoji,
+                        Label = string.Format("{0} ({1})", peCatDispName, peCatObj.FolderName)
+                    });
+                    if (peCatObj.Id == editProg.CategoryId) peSelectedIdx = peIdx;
+                }
+                if (peCatCombo.Items.Count > 0) peCatCombo.SelectedIndex = peSelectedIdx;
+                peCatClip.Controls.Add(peCatCombo);
+                peCatWell.Controls.Add(peCatClip);
+
+                string[] peEmojiPresets = new string[]
+                {
+                    "\\u2699\\ufe0f", "\\ud83d\\udcbb", "\\ud83c\\udf10", "\\ud83d\\udcdd", "\\ud83c\\udfa8", "\\ud83d\\udddc\\ufe0f", "\\ud83c\\udfac", "\\ud83d\\udd0a", "\\ud83d\\udee1\\ufe0f", "\\ud83d\\udce6",
+                    "\\ud83d\\udd11", "\\ud83e\\ude9f", "\\ud83e\\uddf9", "\\ud83d\\uddd1\\ufe0f", "\\ud83d\\udd27", "\\ud83d\\udee0\\ufe0f", "\\ud83e\\uddf0", "\\u26a1", "\\ud83d\\ude80", "\\ud83d\\udcf8",
+                    "\\ud83d\\uddbc\\ufe0f", "\\ud83d\\udcac", "\\ud83d\\udcca", "\\ud83d\\udcd1", "\\ud83e\\udd84", "\\u2328\\ufe0f", "\\ud83d\\udd0c", "\\ud83d\\udd12", "\\u2601\\ufe0f", "\\ud83d\\udcbf"
+                };
+                var pePresetBtns = new List<EmbossedButton>();
+                Action<string> peSyncEmojiSelection = (nextProgEm) =>
+                {
+                    peUseFileIcon = false;
+                    peCurrentEmoji = string.IsNullOrWhiteSpace(nextProgEm) ? "\\u2699\\ufe0f" : nextProgEm.Trim();
+                    peEmojiWell.IconBitmap = null;
+                    peEmojiWell.IconEmoji = peCurrentEmoji;
+                    peEmojiWell.Invalidate();
+                    peFileIconBtn.IsSelected = false;
+                    peFileIconBtn.Invalidate();
+                    if (peEmojiTb.Text != peCurrentEmoji) peEmojiTb.Text = peCurrentEmoji;
+                    foreach (var ppBtn in pePresetBtns)
+                    {
+                        ppBtn.IsSelected = string.Equals(ppBtn.IconEmoji, peCurrentEmoji, StringComparison.Ordinal);
+                        ppBtn.Invalidate();
+                    }
+                };
+                peEmojiWell.Click += (s, e) =>
+                {
+                    peEmojiTb.Visible = true;
+                    peEmojiTb.Focus();
+                    peEmojiTb.SelectAll();
+                };
+                peEmojiTb.Leave += (s, e) =>
+                {
+                    if (peEmojiTb.Visible)
+                    {
+                        if (!peUseFileIcon || peEmojiTb.Modified)
+                        {
+                            peSyncEmojiSelection(peEmojiTb.Text);
+                        }
+                        peEmojiTb.Visible = false;
+                    }
+                };
+                peEmojiTb.KeyDown += (s, e) =>
+                {
+                    if (e.KeyCode == Keys.Enter)
+                    {
+                        peSyncEmojiSelection(peEmojiTb.Text);
+                        peEmojiTb.Visible = false;
+                        e.Handled = true;
+                        e.SuppressKeyPress = true;
+                    }
+                };
+
+                for (int pePreIdx = 0; pePreIdx < peEmojiPresets.Length; pePreIdx++)
+                {
+                    string pePreEm = peEmojiPresets[pePreIdx];
+                    int peCol = pePreIdx % 10;
+                    int peRow = pePreIdx / 10;
+                    var pePreBtn = new EmbossedButton
+                    {
+                        Left = 24 + peCol * 52,
+                        Top = 146 + peRow * 40,
+                        Width = 44,
+                        Height = 34,
+                        Radius = 8,
+                        Palette = Palette,
+                        Variant = 0,
+                        IconEmoji = pePreEm,
+                        IconSize = 18,
+                        IsSelected = !peUseFileIcon && string.Equals(pePreEm, peCurrentEmoji, StringComparison.Ordinal),
+                        Text = ""
+                    };
+                    pePreBtn.Click += (s, e) =>
+                    {
+                        var clickedPeBtn = s as EmbossedButton;
+                        peEmojiTb.Visible = false;
+                        if (clickedPeBtn != null) peSyncEmojiSelection(clickedPeBtn.IconEmoji);
+                    };
+                    pePresetBtns.Add(pePreBtn);
+                    peDlg.Controls.Add(pePreBtn);
+                }
+
+                var peNameKoLbl = new Label { Left = 24, Top = 280, Width = 248, Height = 18, Text = IsKorean ? "프로그램명 (한글) *" : "Program Name (Korean) *", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
+                TextBox peNameKoTb;
+                var peNameKoWell = CreateStyledInputWell(24, 302, 248, 38, editProg.NameKo ?? "", Font, out peNameKoTb);
+
+                var peNameEnLbl = new Label { Left = 288, Top = 280, Width = 248, Height = 18, Text = IsKorean ? "프로그램명 (영문)" : "Program Name (English)", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
+                TextBox peNameEnTb;
+                var peNameEnWell = CreateStyledInputWell(288, 302, 248, 38, editProg.NameEn ?? "", Font, out peNameEnTb);
+
+                var peExeLbl = new Label
+                {
+                    Left = 24,
+                    Top = 356,
+                    Width = 248,
+                    Height = 32,
+                    Text = IsKorean ? "실행 파일명 또는 폴더\\\\실행파일 (.exe / .msi / 폴더) *" : "Executable or Folder\\\\Exe (.exe / .msi / folder) *",
+                    BackColor = Palette.Surface,
+                    ForeColor = Palette.FgSecondary,
+                    Font = SubUiFont
+                };
+                TextBox peExeTb;
+                var peExeWell = CreateStyledInputWell(24, 392, 170, 38, editProg.ExeName ?? "", new Font("Consolas", 9.2f), out peExeTb);
+
+                Func<string> peFindDiskFileForPreview = () =>
+                {
+                    string peRawExe = NormalizeRelPath(peExeTb.Text);
+                    if (!string.IsNullOrEmpty(peRawExe) && Path.IsPathRooted(peRawExe) && File.Exists(peRawExe)) return peRawExe;
+                    var peSelCatPreview = peCatCombo.SelectedItem as CategoryComboChoice;
+                    string pePrevCatId = peSelCatPreview != null ? peSelCatPreview.Id : editProg.CategoryId;
+                    var peTempProg = new ProgramDef
+                    {
+                        Id = editProg.Id,
+                        CategoryId = pePrevCatId,
+                        NameKo = peNameKoTb.Text,
+                        NameEn = peNameEnTb.Text,
+                        ExeName = peRawExe
+                    };
+                    return TryResolveExistingExePath(peTempProg);
+                };
+
+                peFileIconBtn.Click += (s, e) =>
+                {
+                    peEmojiTb.Visible = false;
+                    string peExtractedPath = peFindDiskFileForPreview();
+                    Image peExtractedBmp = FileIconStore.GetFileIcon(peExtractedPath);
+                    if (peExtractedBmp != null)
+                    {
+                        peUseFileIcon = true;
+                        peEmojiWell.IconBitmap = peExtractedBmp;
+                        peEmojiWell.Invalidate();
+                        peFileIconBtn.IsSelected = true;
+                        peFileIconBtn.Invalidate();
+                        foreach (var peClrBtn in pePresetBtns)
+                        {
+                            peClrBtn.IsSelected = false;
+                            peClrBtn.Invalidate();
+                        }
+                    }
+                    else
+                    {
+                        ShowStyledAlertDialog(
+                            peDlg,
+                            IsKorean ? "파일 아이콘 추출" : "Extract File Icon",
+                            IsKorean
+                                ? "현재 루트 경로에서 해당 설치 파일을 찾지 못해 아이콘을 추출할 수 없습니다. '찾기...'로 실제 파일을 먼저 선택하거나 스캔 후 다시 시도하세요."
+                                : "Could not locate the executable on disk to extract its icon. Use 'Browse...' to pick the installer file first."
+                        );
+                    }
+                };
+
+                var peBrowseBtn = new EmbossedButton
+                {
+                    Left = 200,
+                    Top = 392,
+                    Width = 72,
+                    Height = 38,
+                    Radius = 8,
+                    Palette = Palette,
+                    Variant = 0,
+                    Font = BoldUiFont,
+                    Text = IsKorean ? "찾기..." : "Browse..."
+                };
+                peBrowseBtn.Click += (s, e) =>
+                {
+                    using (var peFileDlg = new OpenFileDialog())
+                    {
+                        peFileDlg.Filter = "Installers (*.exe;*.msi;*.bat;*.cmd)|*.exe;*.msi;*.bat;*.cmd|All files (*.*)|*.*";
+                        var peChosenCatChoice = peCatCombo.SelectedItem as CategoryComboChoice;
+                        string peChosenCatId = peChosenCatChoice != null ? peChosenCatChoice.Id : editProg.CategoryId;
+                        var peChosenCat = Categories.FirstOrDefault(c => c.Id == peChosenCatId);
+                        string peCatDir = peChosenCat != null ? FindCategoryDirInAnyRoot(peChosenCat) : null;
+                        string peInitDir = (!string.IsNullOrEmpty(peCatDir) && Directory.Exists(peCatDir)) ? peCatDir : ResolveRootCandidate(BaseInstallerDir);
+                        if (Directory.Exists(peInitDir)) peFileDlg.InitialDirectory = peInitDir;
+                        if (peFileDlg.ShowDialog(peDlg) == DialogResult.OK)
+                        {
+                            string pePicked = peFileDlg.FileName;
+                            string peCatPrefix = string.IsNullOrEmpty(peCatDir) ? "" : peCatDir.TrimEnd('\\\\') + "\\\\";
+                            string peRootBase = ResolveRootCandidate(BaseInstallerDir);
+                            string peRootPrefix = string.IsNullOrEmpty(peRootBase) ? "" : peRootBase.TrimEnd('\\\\') + "\\\\";
+                            if (!string.IsNullOrEmpty(peCatPrefix) && pePicked.StartsWith(peCatPrefix, StringComparison.OrdinalIgnoreCase))
+                            {
+                                peExeTb.Text = GetRelativeSubPath(peCatDir, pePicked);
+                            }
+                            else if (!string.IsNullOrEmpty(peRootPrefix) && pePicked.StartsWith(peRootPrefix, StringComparison.OrdinalIgnoreCase))
+                            {
+                                peExeTb.Text = Path.GetFileName(pePicked);
+                            }
+                            else
+                            {
+                                peExeTb.Text = pePicked;
+                            }
+                            if (peUseFileIcon)
+                            {
+                                peEmojiWell.IconBitmap = FileIconStore.GetFileIcon(pePicked);
+                                peEmojiWell.Invalidate();
+                            }
+                        }
+                    }
+                };
+
+                var peArgsLbl = new Label { Left = 288, Top = 370, Width = 248, Height = 18, Text = IsKorean ? "무인 설치 옵션 (선택)" : "Silent Install Options (Optional)", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
+                TextBox peArgsTb;
+                var peArgsWell = CreateStyledInputWell(288, 392, 248, 38, editProg.SilentArgs ?? "", new Font("Consolas", 9.2f), out peArgsTb);
+
+                var peDescKoLbl = new Label { Left = 24, Top = 446, Width = 248, Height = 18, Text = IsKorean ? "설명 (한글)" : "Description (Korean)", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
+                TextBox peDescKoTb;
+                var peDescKoWell = CreateStyledInputWell(24, 468, 248, 38, editProg.DescriptionKo ?? "", Font, out peDescKoTb);
+
+                var peDescEnLbl = new Label { Left = 288, Top = 446, Width = 248, Height = 18, Text = IsKorean ? "설명 (영문)" : "Description (English)", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
+                TextBox peDescEnTb;
+                var peDescEnWell = CreateStyledInputWell(288, 468, 248, 38, editProg.DescriptionEn ?? "", Font, out peDescEnTb);
+
+                var peCheckBox = new CheckBox
+                {
+                    Left = 24,
+                    Top = 524,
+                    Width = 280,
+                    Height = 24,
+                    Checked = editProg.Checked,
+                    Cursor = Cursors.Hand,
+                    BackColor = Palette.Surface,
+                    ForeColor = Palette.FgPrimary,
+                    Text = IsKorean ? "일괄 설치 선택 상태 유지" : "Checked for batch install"
+                };
+
+                var peCancelBtn = new EmbossedButton
+                {
+                    Left = 362,
+                    Top = 566,
+                    Width = 82,
+                    Height = 36,
+                    Radius = 8,
+                    Palette = Palette,
+                    Variant = 0,
+                    Font = BoldUiFont,
+                    Text = IsKorean ? "취소" : "Cancel",
+                    DialogResult = DialogResult.Cancel
+                };
+                var peSaveBtn = new EmbossedButton
+                {
+                    Left = 454,
+                    Top = 566,
+                    Width = 82,
+                    Height = 36,
+                    Radius = 8,
+                    Palette = Palette,
+                    Variant = 1,
+                    Text = IsKorean ? "저장" : "Save",
+                    Font = BoldUiFont
+                };
+
+                bool peShouldSave = false;
+                peSaveBtn.Click += (s, e) =>
+                {
+                    if (peEmojiTb.Visible)
+                    {
+                        if (!peUseFileIcon || peEmojiTb.Modified)
+                        {
+                            peSyncEmojiSelection(peEmojiTb.Text);
+                        }
+                        peEmojiTb.Visible = false;
+                    }
+                    if (string.IsNullOrWhiteSpace(peNameKoTb.Text) || string.IsNullOrWhiteSpace(peExeTb.Text))
+                    {
+                        ShowStyledAlertDialog(
+                            peDlg,
+                            IsKorean ? "입력 확인" : "Required Fields",
+                            IsKorean ? "프로그램명(한글)과 실행 파일명을 입력하세요." : "Please enter both program name and executable path."
+                        );
+                        return;
+                    }
+                    peShouldSave = true;
+                    peDlg.DialogResult = DialogResult.OK;
+                    peDlg.Close();
+                };
+
+                peDlg.Controls.AddRange(new Control[]
+                {
+                    peEmojiLbl, peEmojiWell, peFileIconBtn, peCatLbl, peCatWell,
+                    peNameKoLbl, peNameKoWell, peNameEnLbl, peNameEnWell,
+                    peExeLbl, peExeWell, peBrowseBtn, peArgsLbl, peArgsWell,
+                    peDescKoLbl, peDescKoWell, peDescEnLbl, peDescEnWell,
+                    peCheckBox, peCancelBtn, peSaveBtn
+                });
+                peDlg.AcceptButton = peSaveBtn;
+                peDlg.CancelButton = peCancelBtn;
+                peDlg.ShowDialog(this);
+
+                if (peShouldSave)
+                {
+                    var peSelCat = peCatCombo.SelectedItem as CategoryComboChoice;
+                    if (peSelCat != null) editProg.CategoryId = peSelCat.Id;
+                    editProg.Emoji = string.IsNullOrWhiteSpace(peCurrentEmoji) ? "\\u2699\\ufe0f" : peCurrentEmoji.Trim();
+                    editProg.UseFileIcon = peUseFileIcon;
+                    editProg.IsAutoScanned = false;
+                    editProg.NameKo = peNameKoTb.Text.Trim();
+                    editProg.NameEn = string.IsNullOrWhiteSpace(peNameEnTb.Text) ? editProg.NameKo : peNameEnTb.Text.Trim();
+                    editProg.ExeName = NormalizeRelPath(peExeTb.Text);
+                    editProg.SilentArgs = (peArgsTb.Text ?? "").Trim();
+                    editProg.DescriptionKo = (peDescKoTb.Text ?? "").Trim();
+                    editProg.DescriptionEn = (peDescEnTb.Text ?? "").Trim();
+                    editProg.Checked = peCheckBox.Checked;
+
+                    RefreshResolvedPathsCache();
+                    SaveCatalog();
+                    RefreshCategories();
+                    RefreshGrid();
+                    if (StatusLabel != null)
+                    {
+                        StatusLabel.Text = IsKorean
+                            ? string.Format("'{0}' 프로그램 설정이 저장되었습니다.", editProg.NameKo)
+                            : string.Format("Saved '{0}'.", editProg.NameEn);
+                    }
+                }
+            }
         }
 
         private bool ReorderProgramRelative(string draggedId, string targetId, bool insertAfter)

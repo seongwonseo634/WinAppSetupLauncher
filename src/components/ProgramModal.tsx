@@ -2,7 +2,11 @@ import { useState } from 'react';
 import { X } from 'lucide-react';
 import type { CategoryFolder, Language, ProgramItem } from '../types/launcher';
 import { UI_COPY } from '../data/i18n';
-import { getCategoryDisplayName } from '../utils/launcherLogic';
+import {
+  SUGGESTED_PROGRAM_EMOJIS,
+  getCategoryDisplayName,
+  suggestEmojiForProgram,
+} from '../utils/launcherLogic';
 
 interface ProgramModalProps {
   lang: Language;
@@ -21,8 +25,6 @@ interface ProgramModalProps {
   }) => void;
   onClose: () => void;
 }
-
-const SUGGESTED_PROGRAM_EMOJIS = ['⚙️', '💻', '🌐', '📝', '🎨', '🗜️', '🎬', '🔊', '🛡️', '📦'];
 
 export function ProgramModal({
   lang,
@@ -145,7 +147,7 @@ export function ProgramModal({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="grid grid-cols-10 gap-1.5">
             {SUGGESTED_PROGRAM_EMOJIS.map((em) => (
               <button
                 key={em}
@@ -209,7 +211,13 @@ export function ProgramModal({
                 id="prog-exe"
                 type="text"
                 value={exeName}
-                onChange={(e) => setExeName(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setExeName(val);
+                  if (!initialProgram && emoji === '⚙️' && val.trim().length >= 3) {
+                    setEmoji(suggestEmojiForProgram(nameKo, val));
+                  }
+                }}
                 placeholder="ChromeSetup.exe / 포토샵\Set-up.exe"
                 className="emboss-input w-full px-3 py-2 text-sm font-mono rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
               />

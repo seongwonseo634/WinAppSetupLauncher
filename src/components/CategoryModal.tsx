@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { X } from 'lucide-react';
 import type { CategoryFolder, Language } from '../types/launcher';
 import { UI_COPY } from '../data/i18n';
+import { SUGGESTED_CATEGORY_EMOJIS } from '../utils/launcherLogic';
 
 interface CategoryModalProps {
   lang: Language;
@@ -18,8 +19,6 @@ interface CategoryModalProps {
   }) => void;
   onClose: () => void;
 }
-
-const SUGGESTED_CATEGORY_EMOJIS = ['🌐', '🧩', '📄', '🎨', '🖥️', '🧰', '💻', '🛡️', '🎮', '📁'];
 
 export function CategoryModal({
   lang,
@@ -156,7 +155,7 @@ export function CategoryModal({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="grid grid-cols-8 sm:grid-cols-12 gap-1.5">
             {SUGGESTED_CATEGORY_EMOJIS.map((em) => (
               <button
                 key={em}

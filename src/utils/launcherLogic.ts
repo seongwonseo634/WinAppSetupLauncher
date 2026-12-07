@@ -121,6 +121,9 @@ const NOISE_HINT_TOKENS = new Set([
   'install',
   'installer',
   'portable',
+  'launcher',
+  'autorun',
+  'autoplay',
   'exe',
   'msi',
   'bat',
@@ -129,9 +132,56 @@ const NOISE_HINT_TOKENS = new Set([
   'x86',
   'win64',
   'win32',
+  '64',
+  '32',
   'the',
   'and',
   'for',
+  'app',
+  'apps',
+  'tool',
+  'tools',
+  'pc',
+  '2d',
+  '3d',
+  'ver',
+  'rev',
+  'pro',
+  'plus',
+  'free',
+  'home',
+  'suite',
+  'pack',
+  'ltsc',
+  'enterprise',
+  'standard',
+  'viewer',
+  'reader',
+  'editor',
+  'player',
+  'designer',
+  'browser',
+  'driver',
+  'drivers',
+  'capture',
+  'image',
+  'video',
+  'audio',
+  'sound',
+  'workstation',
+  'blocker',
+  'https',
+  'google',
+  'microsoft',
+  'adobe',
+  'oracle',
+  'autodesk',
+  'naver',
+  'faststone',
+  '뷰어',
+  '편집기',
+  '설치',
+  '파일',
 ]);
 
 export function normalizeExeRelativePath(exeName: string): string {
@@ -393,6 +443,45 @@ export function deleteCategoryAndPrograms(
   };
 }
 
+export const SUGGESTED_CATEGORY_EMOJIS = [
+  '🌐', '🧩', '📄', '🎨', '🖥️', '🧰', '💻', '🛡️',
+  '🎮', '📁', '⚙️', '🪟', '🚀', '🎬', '🔊', '💬',
+  '🔒', '☁️', '🛠️', '📦', '🧪', '📚', '🔌', '💿',
+];
+
+export const SUGGESTED_PROGRAM_EMOJIS = [
+  '⚙️', '💻', '🌐', '📝', '🎨', '🗜️', '🎬', '🔊', '🛡️', '📦',
+  '🔑', '🪟', '🧹', '🗑️', '🔧', '🛠️', '🧰', '⚡', '🚀', '📸',
+  '🖼️', '💬', '📊', '📑', '🦄', '⌨️', '🔌', '🔒', '☁️', '💿',
+];
+
+export function suggestEmojiForProgram(name: string, exePath: string): string {
+  const combined = `${name} ${exePath}`.toLowerCase();
+  if (/unins|uninst|revo|geek|iobit|cleaner|clean/i.test(combined)) return '🧹';
+  if (/startallback|explorerpatcher|openshell|winaero|win11|win10|window|tweak/i.test(combined)) return '🪟';
+  if (/mas_aio|mas|activation|kms|keygen|serial|crack|patch/i.test(combined)) return '🔑';
+  if (/\.(cmd|bat|ps1)$/i.test(combined) || /terminal|powershell|cmd|console|git|wsl/i.test(combined)) return '⌨️';
+  if (/7z|zip|rar|bandizip|winrar|alzip|peazip/i.test(combined)) return '🗜️';
+  if (/kakao|telegram|discord|slack|line|teams|zoom/i.test(combined)) return '💬';
+  if (/potplayer|vlc|kmplayer|gom|mpc|obs|video|media/i.test(combined)) return '🎬';
+  if (/fxsound|sound|audio|equalizer|voicemeeter|realtek|spotify/i.test(combined)) return '🔊';
+  if (/fscapture|capture|greenshot|sharex|snip|bandicam/i.test(combined)) return '📸';
+  if (/fsviewer|viewer|xnview|honeyview|irfan|image|photo/i.test(combined)) return '🖼️';
+  if (/photoshop|illustrator|gimp|krita|corel|paint|figma|autocad/i.test(combined)) return '🎨';
+  if (/unicorn|adguard|vpn|kaspersky|bitdefender|malware|defender|firewall|security/i.test(combined)) return '🛡️';
+  if (/acrobat|pdf|foxit|sumatra|ezpdf|alpdf/i.test(combined)) return '📑';
+  if (/hancom|한컴|한글|hwp|word|memo|notepad|note/i.test(combined)) return '📝';
+  if (/office|excel|powerpoint|libreoffice/i.test(combined)) return '📊';
+  if (/chrome|edge|firefox|whale|brave|opera|vivaldi|browser/i.test(combined)) return '🌐';
+  if (/driver|easydrv|drvinstall|nvidia|amd|geforce|intel|3dp/i.test(combined)) return '🧩';
+  if (/vmware|virtualbox|vbox|hyper|qemu|sandbox|docker/i.test(combined)) return '🖥️';
+  if (/vscode|code|studio|python|node|java|sdk|dev|rust/i.test(combined)) return '💻';
+  if (/onedrive|gdrive|dropbox|mega|cloud|rclone/i.test(combined)) return '☁️';
+  if (/bitlocker|veracrypt|1password|bitwarden|keepass|lock/i.test(combined)) return '🔒';
+  if (/cpuz|gpuz|hwinfo|crystaldisk|benchmark|sysinternals|tool/i.test(combined)) return '🛠️';
+  return '📦';
+}
+
 export interface AddProgramInput {
   categoryId: string;
   emoji?: string;
@@ -403,6 +492,8 @@ export interface AddProgramInput {
   descriptionKo?: string;
   descriptionEn?: string;
   checked?: boolean;
+  useFileIcon?: boolean;
+  isAutoScanned?: boolean;
 }
 
 export function addProgram(
@@ -421,6 +512,8 @@ export function addProgram(
     descriptionKo: (input.descriptionKo ?? '').trim(),
     descriptionEn: (input.descriptionEn ?? '').trim(),
     checked: input.checked ?? true,
+    useFileIcon: input.useFileIcon,
+    isAutoScanned: input.isAutoScanned,
   };
   return [...programs, newProg];
 }
@@ -505,6 +598,46 @@ export function moveProgramToCategory(
   return [...withoutDragged, updatedItem];
 }
 
+function isAutoScannedProgram(prog: ProgramItem): boolean {
+  return Boolean(prog.isAutoScanned || prog.emoji === '💿' || prog.emoji === '📂');
+}
+
+function buildScanMatchHints(prog: ProgramItem): string[] {
+  const rawHints = extractProgramHints([
+    prog.nameKo,
+    prog.nameEn,
+    normalizeExeRelativePath(prog.exeName),
+  ]);
+  const combined = normalizeSearchToken(
+    `${prog.nameKo} ${prog.nameEn} ${prog.exeName}`
+  );
+  const hasHancom = combined.includes('hancom') || combined.includes('한컴');
+  const filtered = hasHancom
+    ? rawHints.filter((h) => h !== 'office')
+    : rawHints;
+  if (
+    combined.includes('pdf') &&
+    (combined.includes('뷰어') ||
+      combined.includes('편집기') ||
+      combined.includes('reader') ||
+      combined.includes('editor') ||
+      combined.includes('pdfsetup'))
+  ) {
+    for (const alias of [
+      'acrobat',
+      'acrobatpro',
+      'foxit',
+      'sumatrapdf',
+      'alpdf',
+      'pdfxchange',
+      'ezpdf',
+    ]) {
+      if (!filtered.includes(alias)) filtered.push(alias);
+    }
+  }
+  return filtered;
+}
+
 export function mergeScannedEntries(
   categories: CategoryFolder[],
   programs: ProgramItem[],
@@ -520,6 +653,35 @@ export function mergeScannedEntries(
         `${e.folderName.trim().toLowerCase()}|${normalizeExeRelativePath(e.fileName).toLowerCase()}`
     )
   );
+
+  // Deduplicate existing auto-scanned rows that share the exact same exeName with a primary entry
+  const dedupedPrograms: ProgramItem[] = [];
+  for (const prog of nextPrograms) {
+    const normExe = normalizeExeRelativePath(prog.exeName).toLowerCase();
+    const sameExePeer = nextPrograms.find(
+      (other) =>
+        other.id !== prog.id &&
+        other.categoryId === prog.categoryId &&
+        normalizeExeRelativePath(other.exeName).toLowerCase() === normExe
+    );
+    if (
+      sameExePeer &&
+      isAutoScannedProgram(prog) &&
+      !isAutoScannedProgram(sameExePeer)
+    ) {
+      continue;
+    }
+    const alreadyAddedSame = dedupedPrograms.some(
+      (kept) =>
+        kept.categoryId === prog.categoryId &&
+        normalizeExeRelativePath(kept.exeName).toLowerCase() === normExe
+    );
+    if (alreadyAddedSame && isAutoScannedProgram(prog)) {
+      continue;
+    }
+    dedupedPrograms.push(prog);
+  }
+  nextPrograms = dedupedPrograms;
 
   for (const entry of entries) {
     const cleanFolder = entry.folderName.trim();
@@ -568,15 +730,28 @@ export function mergeScannedEntries(
         folderTok.length >= 2
           ? nextPrograms.findIndex((p) => {
               if (p.categoryId !== category!.id) return false;
+              const curKey = `${cleanFolder.toLowerCase()}|${normalizeExeRelativePath(p.exeName).toLowerCase()}`;
+              if (scannedKeySet.has(curKey)) return false;
+              const hints = buildScanMatchHints(p);
+              if (
+                hints.some(
+                  (h) =>
+                    folderTok === h ||
+                    (h.length >= 3 &&
+                      folderTok.length >= 3 &&
+                      folderTok.includes(h)) ||
+                    (h.length === 2 && folderTok.startsWith(h))
+                )
+              ) {
+                return true;
+              }
               const koTok = normalizeSearchToken(p.nameKo);
               const enTok = normalizeSearchToken(p.nameEn);
               return (
                 koTok === folderTok ||
                 enTok === folderTok ||
-                (koTok.length >= 2 &&
-                  (koTok.includes(folderTok) || folderTok.includes(koTok))) ||
-                (enTok.length >= 2 &&
-                  (enTok.includes(folderTok) || folderTok.includes(enTok)))
+                (koTok.length >= 3 && folderTok.includes(koTok)) ||
+                (enTok.length >= 3 && folderTok.includes(enTok))
               );
             })
           : -1;
@@ -591,17 +766,13 @@ export function mergeScannedEntries(
               if (p.categoryId !== category!.id) return false;
               const curKey = `${cleanFolder.toLowerCase()}|${normalizeExeRelativePath(p.exeName).toLowerCase()}`;
               if (scannedKeySet.has(curKey)) return false;
-              const hints = extractProgramHints([
-                p.nameKo,
-                p.nameEn,
-                normalizeExeRelativePath(p.exeName),
-              ]);
+              const hints = buildScanMatchHints(p);
               return hints.some(
                 (h) =>
                   leafStemTok === h ||
                   (h.length >= 3 &&
                     leafStemTok.length >= 3 &&
-                    (leafStemTok.includes(h) || h.includes(leafStemTok))) ||
+                    leafStemTok.includes(h)) ||
                   (h.length === 2 && leafStemTok.startsWith(h))
               );
             })
@@ -622,7 +793,7 @@ export function mergeScannedEntries(
           deriveScannedProgramName(progFolderName || null, leafName);
         nextPrograms = addProgram(nextPrograms, {
           categoryId: category.id,
-          emoji: '💿',
+          emoji: suggestEmojiForProgram(baseName, cleanFile),
           nameKo: baseName,
           nameEn: baseName,
           exeName: cleanFile,
@@ -630,6 +801,8 @@ export function mergeScannedEntries(
           descriptionKo: `${cleanFolder}\\${cleanFile}`,
           descriptionEn: `${cleanFolder}\\${cleanFile}`,
           checked: false,
+          useFileIcon: true,
+          isAutoScanned: true,
         });
         addedCount++;
       }

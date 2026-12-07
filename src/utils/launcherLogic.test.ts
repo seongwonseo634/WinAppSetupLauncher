@@ -23,6 +23,9 @@ import {
   scoreExecutableCandidate,
   setProgramsSelectionByIds,
   shouldWaitBetweenInstalls,
+  SUGGESTED_CATEGORY_EMOJIS,
+  SUGGESTED_PROGRAM_EMOJIS,
+  suggestEmojiForProgram,
   toggleProgramSelection,
 } from './launcherLogic';
 import { EMOJI_PNG_BASE64 } from '../data/emojiSprites';
@@ -242,6 +245,76 @@ test('mergeScannedEntries handles direct files, links matching folder-packaged c
   assert.equal(directLinked.programs.find((p) => p.id === 'prog-fsviewer')?.exeName, 'FSViewerSetup.exe');
 });
 
+test('emoji presets, smart auto-emoji suggestions, and Hancom/AcrobatPro deduplication work properly', () => {
+  assert.equal(SUGGESTED_CATEGORY_EMOJIS.length, 24);
+  assert.equal(SUGGESTED_PROGRAM_EMOJIS.length, 30);
+  for (const em of [...SUGGESTED_CATEGORY_EMOJIS, ...SUGGESTED_PROGRAM_EMOJIS]) {
+    assert.ok(EMOJI_PNG_BASE64[em] && EMOJI_PNG_BASE64[em].startsWith('iVBOR'), `Missing sprite for ${em}`);
+  }
+
+  assert.equal(suggestEmojiForProgram('MAS_AIO', 'MAS_AIO.cmd'), '🔑');
+  assert.equal(suggestEmojiForProgram('StartAllBack', 'StartAllBack_setup.exe'), '🪟');
+  assert.equal(suggestEmojiForProgram('Uninstall Tool', 'uninstalltool_setup.exe'), '🧹');
+
+  // Replicate user scenario: prog-hancom already points to 한컴 2027 오피스 (EDU)\Install.exe,
+  // and a stale auto-scanned duplicate row "📂 한컴 2027 오피스 (EDU)" also exists.
+  const programsWithStaleHancom = [
+    ...DEFAULT_LAUNCHER_CONFIG.programs.map((p) =>
+      p.id === 'prog-hancom'
+        ? { ...p, exeName: '한컴 2027 오피스 (EDU)\\Install.exe' }
+        : p
+    ),
+    {
+      id: 'prog-dup-hancom',
+      categoryId: 'cat-office',
+      emoji: '📂',
+      nameKo: '한컴 2027 오피스 (EDU)',
+      nameEn: '한컴 2027 오피스 (EDU)',
+      exeName: '한컴 2027 오피스 (EDU)\\Install.exe',
+      silentArgs: '',
+      descriptionKo: '3. 오피스\\한컴 2027 오피스 (EDU)\\Install.exe',
+      descriptionEn: '3. 오피스\\한컴 2027 오피스 (EDU)\\Install.exe',
+      checked: false,
+    },
+  ];
+
+  const deduped = mergeScannedEntries(
+    DEFAULT_LAUNCHER_CONFIG.categories,
+    programsWithStaleHancom,
+    [
+      {
+        folderName: '3. 오피스',
+        fileName: '한컴 2027 오피스 (EDU)\\Install.exe',
+        displayName: '한컴 2027 오피스 (EDU)',
+      },
+      {
+        folderName: '3. 오피스',
+        fileName: 'AcrobatPro\\AcrobatProPortable.exe',
+        displayName: 'AcrobatPro',
+      },
+      {
+        folderName: '6. 유틸리티',
+        fileName: 'MAS_AIO.cmd',
+      },
+    ]
+  );
+
+  assert.equal(deduped.programs.some((p) => p.id === 'prog-dup-hancom'), false);
+  assert.equal(
+    deduped.programs.filter((p) => p.exeName === '한컴 2027 오피스 (EDU)\\Install.exe').length,
+    1
+  );
+  assert.equal(
+    deduped.programs.find((p) => p.id === 'prog-pdf')?.exeName,
+    'AcrobatPro\\AcrobatProPortable.exe'
+  );
+  const mas = deduped.programs.find((p) => p.exeName === 'MAS_AIO.cmd');
+  assert.ok(mas);
+  assert.equal(mas?.emoji, '🔑');
+  assert.equal(mas?.useFileIcon, true);
+  assert.equal(mas?.isAutoScanned, true);
+});
+
 test('reorderProgramRelative reorders within a category and updates categoryId on cross-category row drop', () => {
   const progs = DEFAULT_LAUNCHER_CONFIG.programs;
   const browsersBefore = filterPrograms(progs, 'cat-browser', '').map((p) => p.id);
@@ -381,11 +454,56 @@ test('Windows .EXE generator and ZIP archive builder produce valid outputs', () 
   assert.ok(cs.includes('MatchesProgramIdentity'));
   assert.ok(cs.includes('claimByOther'));
   assert.ok(cs.includes('isExeResolved'));
+  assert.ok(!cs.includes('AddFolderBtn'));
+  assert.ok(!cs.includes('AddProgBtn'));
+  assert.ok(cs.includes('ShowCategoryEditDialog'));
+  assert.ok(cs.includes('ShowProgramEditDialog'));
+  assert.ok(cs.includes('ShowStyledConfirmDialog'));
+  assert.ok(cs.includes('ShowStyledAlertDialog'));
+  assert.ok(cs.includes('CreateStyledModalBase'));
+  assert.ok(cs.includes('StyledModalForm : Form'));
+  assert.ok(cs.includes('DrawMode.OwnerDrawFixed'));
+  assert.ok(cs.includes('public bool IsSelected'));
+  assert.ok(cs.includes('GetCol4ButtonRects'));
+  assert.ok(cs.includes('HoveredActionSub'));
+  assert.ok(cs.includes('실행 · 관리'));
+  assert.ok(cs.includes('ScanProgBtn'));
+  assert.ok(cs.includes('ScanProgramsInRoot'));
+  assert.ok(cs.includes('프로그램 스캔'));
+  assert.ok(cs.includes('SuffixStripTokens'));
+  assert.ok(cs.includes('rootClaimByOther'));
+  assert.ok(cs.includes('bestRootHit'));
+  assert.ok(cs.includes('IsCategoryFolderName'));
+  assert.ok(cs.includes('isCandGenericLeaf'));
+  assert.ok(cs.includes('hasHancomCtx'));
+  assert.ok(cs.includes('hasPdfViewerCtx'));
+  assert.ok(cs.includes('acrobatpro'));
+  assert.ok(cs.includes('IsUnwantedHelperExe'));
+  assert.ok(cs.includes('toRemoveIds'));
+  assert.ok(cs.includes('usedResolvedPaths'));
+  assert.ok(cs.includes('TryResolveExistingExePathCore'));
+  assert.ok(cs.includes('FileIconStore'));
+  assert.ok(cs.includes('SHGetFileInfo'));
+  assert.ok(cs.includes('DestroyIcon'));
+  assert.ok(cs.includes('UseFileIcon'));
+  assert.ok(cs.includes('IsAutoScanned'));
+  assert.ok(cs.includes('GuessSmartEmoji'));
+  assert.ok(cs.includes('ShouldUseFileIcon'));
+  assert.ok(cs.includes('peFileIconBtn'));
+  assert.ok(cs.includes('primaryResolvedById'));
+  assert.ok(cs.includes('autoTopSub'));
+  assert.ok(!cs.includes('idKw.Contains(idTokLeaf)'));
+  assert.ok(!cs.includes('idNormTargetStem.Contains(idTokLeaf)'));
+  assert.ok(!cs.includes('kwItem.Contains(tokLeaf)'));
+  assert.ok(cs.includes('\\u270f\\ufe0f'));
+  assert.ok(cs.includes('\\ud83d\\uddd1\\ufe0f'));
+  assert.ok(cs.includes('\\u26a0\\ufe0f'));
   assert.ok(cs.includes('\\ud83c\\udf10')); // globe emoji encoded cleanly for csc.exe
-  for (const keyEmoji of ['🌐', '⚙️', '🗂️', '🔍', '❓', '☀️', '🌙', '💾', '📦']) {
+  for (const keyEmoji of ['🌐', '⚙️', '🗂️', '🔍', '❓', '☀️', '🌙', '💾', '📦', '✏️', '🗑️', '⚠️', '🧩', '📄', '🎨', '🖥️', '🧰', '💻', '🛡️', '🎮', '📁', '📝', '🗜️', '🎬', '🔊', '🪟', '🔑', '🧹', '🛠️', '⌨️', '🔒', '☁️', '🔌', '📚', '🧪']) {
     assert.ok(EMOJI_PNG_BASE64[keyEmoji] && EMOJI_PNG_BASE64[keyEmoji].startsWith('iVBOR'));
   }
-  // Guard against C# 6+ syntax and earlier property-casing mistakes
+  // Guard against C# 6+ syntax, CS1540 protected DoubleBuffered initializer, and earlier property-casing mistakes
+  assert.ok(!/new\s+Form\b[\s\S]{0,300}DoubleBuffered\s*=/.test(cs));
   assert.ok(!cs.includes('Microsoft.VisualBasic'));
   assert.ok(!cs.includes('cat.id'));
   assert.ok(!cs.includes('?.'));
@@ -408,7 +526,7 @@ test('Windows .EXE generator and ZIP archive builder produce valid outputs', () 
     const closes = (line.match(/\}/g) || []).length;
     const decls = [
       ...line.matchAll(
-        /\b(?:var|string|int|bool|float|Color|Rectangle|Point|EmbossedPanel|EmbossedButton|Label|Panel)\s+([A-Za-z_][A-Za-z0-9_]*)\s*[=;]/g
+        /\b(?:var|string|int|bool|float|Color|Rectangle|Point|EmbossedPanel|EmbossedButton|Label|Panel|TextBox|ComboBox|CheckBox|NumericUpDown|Form)\s+([A-Za-z_][A-Za-z0-9_]*)\s*[=;]/g
       ),
     ];
     for (const m of decls) {
