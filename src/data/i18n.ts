@@ -139,6 +139,12 @@ export const UI_COPY: Record<
     helpSysPrepDownloadBatBtn: string;
     helpSysPrepCmdCopied: string;
     helpSysPrepCommandHint: string;
+    switchRefBtn: string;
+    switchRefTitle: string;
+    switchRefSubtitle: string;
+    switchRefApplyBtn: string;
+    switchRefAppliedBadge: string;
+    switchRefHint: string;
   }
 > = {
   ko: {
@@ -366,6 +372,13 @@ export const UI_COPY: Record<
     helpSysPrepCmdCopied:
       'SystemPropertiesProtection.exe 명령어가 복사되었습니다. Win + R 실행 창에 붙여넣거나 오른쪽 .bat 파일을 실행하면 Windows 시스템 속성(시스템 보호) 창이 바로 열립니다.',
     helpSysPrepCommandHint: 'Win + R  →  SystemPropertiesProtection.exe (또는 sysdm.cpl)',
+    switchRefBtn: '스위치 빠른 참조',
+    switchRefTitle: '무인 설치 스위치 빠른 참조',
+    switchRefSubtitle:
+      'Inno Setup, Nullsoft(NSIS), MSI 등 설치기 형식별 대표 스위치를 확인하고 클릭 한 번으로 바로 적용하세요.',
+    switchRefApplyBtn: '적용',
+    switchRefAppliedBadge: '적용됨',
+    switchRefHint: '팁: CMD에서 "설치파일.exe /?"를 실행하면 지원 스위치를 확인할 수 있습니다.',
   },
   en: {
     appTitle: 'WinAppSetup',
@@ -592,5 +605,12 @@ export const UI_COPY: Record<
     helpSysPrepCmdCopied:
       'Copied SystemPropertiesProtection.exe to clipboard. Press Win + R and paste, or run the downloaded .bat helper to open Windows System Properties directly.',
     helpSysPrepCommandHint: 'Win + R  →  SystemPropertiesProtection.exe (or sysdm.cpl)',
+    switchRefBtn: 'Switch Reference',
+    switchRefTitle: 'Silent Switch Quick Reference',
+    switchRefSubtitle:
+      'Browse common unattended switches for Inno Setup, Nullsoft (NSIS), MSI, and more — click any row to apply.',
+    switchRefApplyBtn: 'Apply',
+    switchRefAppliedBadge: 'Applied',
+    switchRefHint: 'Tip: Run "installer.exe /?" in Command Prompt to inspect supported switches.',
   },
 };

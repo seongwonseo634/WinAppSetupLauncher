@@ -29,6 +29,7 @@ import {
   toggleProgramSelection,
 } from './launcherLogic';
 import { EMOJI_PNG_BASE64 } from '../data/emojiSprites';
+import { SILENT_SWITCH_PRESETS } from '../data/silentSwitches';
 import {
   generateBuildExeBatch,
   generateLauncherConfigJson,
@@ -390,6 +391,19 @@ test('install delay helpers clamp bounds and determine inter-install wait cleanl
   assert.equal(/(^|[^\r])\n/.test(sysPropBat), false);
 });
 
+test('silent switch reference library covers NSIS, Inno Setup, MSI, and /silent formats cleanly', () => {
+  const flags = SILENT_SWITCH_PRESETS.map((p) => p.flag);
+  assert.ok(flags.includes('/S'));
+  assert.ok(flags.includes('/VERYSILENT /NORESTART'));
+  assert.ok(flags.includes('/qn /norestart'));
+  assert.ok(flags.includes('/silent'));
+  for (const preset of SILENT_SWITCH_PRESETS) {
+    assert.ok(preset.engineKo.length > 0 && preset.engineEn.length > 0);
+    assert.ok(preset.tooltipKo.length > 0 && preset.tooltipEn.length > 0);
+    assert.ok(preset.examplesKo.length > 0 && preset.examplesEn.length > 0);
+  }
+});
+
 test('Windows .EXE generator and ZIP archive builder produce valid outputs', () => {
   const json = generateLauncherConfigJson(DEFAULT_LAUNCHER_CONFIG, 'dark', 'ko');
   const parsed = JSON.parse(json);
@@ -490,6 +504,12 @@ test('Windows .EXE generator and ZIP archive builder produce valid outputs', () 
   assert.ok(cs.includes('GuessSmartEmoji'));
   assert.ok(cs.includes('ShouldUseFileIcon'));
   assert.ok(cs.includes('peFileIconBtn'));
+  assert.ok(cs.includes('peArgsRefBtn'));
+  assert.ok(cs.includes('peQuickButtons'));
+  assert.ok(cs.includes('ShowSilentSwitchReferenceDialog'));
+  assert.ok(cs.includes('new ToolTip()'));
+  assert.ok(cs.includes('/VERYSILENT /NORESTART'));
+  assert.ok(cs.includes('/qn /norestart'));
   assert.ok(cs.includes('primaryResolvedById'));
   assert.ok(cs.includes('autoTopSub'));
   assert.ok(!cs.includes('idKw.Contains(idTokLeaf)'));

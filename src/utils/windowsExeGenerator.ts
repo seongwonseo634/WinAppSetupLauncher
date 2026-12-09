@@ -5269,8 +5269,14 @@ ${progInitLines}
             if (editProg == null) return;
             Panel peHdrPanel;
             EmbossedButton peCloseXBtn;
-            using (var peDlg = CreateStyledModalBase(560, 624, IsKorean ? "프로그램 편집" : "Edit Program", out peHdrPanel, out peCloseXBtn))
+            using (var peDlg = CreateStyledModalBase(560, 652, IsKorean ? "프로그램 편집" : "Edit Program", out peHdrPanel, out peCloseXBtn))
+            using (var peArgsTip = new ToolTip())
             {
+                peArgsTip.AutoPopDelay = 10000;
+                peArgsTip.InitialDelay = 250;
+                peArgsTip.ReshowDelay = 120;
+                peArgsTip.ShowAlways = true;
+
                 string peCurrentEmoji = string.IsNullOrEmpty(editProg.Emoji) ? "\\u2699\\ufe0f" : editProg.Emoji;
                 bool peUseFileIcon = editProg.UseFileIcon || editProg.Emoji == "\\ud83d\\udcbf" || editProg.Emoji == "\\ud83d\\udcc2";
                 string peInitResolvedExe = null;
@@ -5593,22 +5599,110 @@ ${progInitLines}
                     }
                 };
 
-                var peArgsLbl = new Label { Left = 288, Top = 370, Width = 248, Height = 18, Text = IsKorean ? "무인 설치 옵션 (선택)" : "Silent Install Options (Optional)", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
+                var peArgsLbl = new Label { Left = 288, Top = 368, Width = 148, Height = 18, Text = IsKorean ? "무인 설치 옵션 (선택)" : "Silent Options (Optional)", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
+                var peArgsRefBtn = new EmbossedButton
+                {
+                    Left = 440,
+                    Top = 362,
+                    Width = 96,
+                    Height = 24,
+                    Radius = 6,
+                    Palette = Palette,
+                    Variant = 0,
+                    Font = new Font("Malgun Gothic", 7.8f, FontStyle.Bold),
+                    Text = IsKorean ? "? 스위치 참조" : "? Flags Ref"
+                };
                 TextBox peArgsTb;
                 var peArgsWell = CreateStyledInputWell(288, 392, 248, 38, editProg.SilentArgs ?? "", new Font("Consolas", 9.2f), out peArgsTb);
+                peArgsTip.SetToolTip(
+                    peArgsRefBtn,
+                    IsKorean
+                        ? "NSIS(/S), Inno Setup(/VERYSILENT), MSI(/qn), 경량(/silent) 스위치 빠른 참조 창 열기"
+                        : "Open Silent Switch Reference for NSIS (/S), Inno Setup (/VERYSILENT), MSI (/qn), /silent"
+                );
+                peArgsTip.SetToolTip(
+                    peArgsTb,
+                    IsKorean
+                        ? "예: NSIS(/S), Inno Setup(/VERYSILENT /NORESTART), MSI(/qn /norestart), 경량(/silent)"
+                        : "Examples: NSIS (/S), Inno (/VERYSILENT /NORESTART), MSI (/qn /norestart), Setup (/silent)"
+                );
 
-                var peDescKoLbl = new Label { Left = 24, Top = 446, Width = 248, Height = 18, Text = IsKorean ? "설명 (한글)" : "Description (Korean)", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
+                var peQuickButtons = new List<EmbossedButton>();
+                string[][] peQuickDefs = new string[][]
+                {
+                    new string[] { "/S", "NSIS /S", IsKorean ? "Nullsoft (NSIS) — 대문자 /S 필수 (7-Zip, 반디집, 팟플레이어)" : "Nullsoft (NSIS) — uppercase /S required" },
+                    new string[] { "/VERYSILENT /NORESTART", "Inno", IsKorean ? "Inno Setup (/VERYSILENT /NORESTART) — VS Code, RocketDock 등" : "Inno Setup (/VERYSILENT /NORESTART)" },
+                    new string[] { "/qn /norestart", "MSI /qn", IsKorean ? "Windows Installer (.msi) — /qn /norestart 무인·재부팅 방지" : "Windows Installer (.msi) — /qn /norestart" },
+                    new string[] { "/silent", "/silent", IsKorean ? "경량 / 전용 Setup (/silent) — StartAllBack 등" : "Lightweight Setup (/silent)" }
+                };
+                int[] peQuickWidths = new int[] { 62, 54, 62, 58 };
+                Action peSyncQuickStates = () =>
+                {
+                    string curArgsTxt = (peArgsTb.Text ?? "").Trim();
+                    foreach (var qStateBtn in peQuickButtons)
+                    {
+                        string qTag = qStateBtn.Tag as string;
+                        qStateBtn.IsSelected = string.Equals(curArgsTxt, qTag ?? "", StringComparison.Ordinal);
+                        qStateBtn.Invalidate();
+                    }
+                };
+                int peQuickX = 288;
+                for (int peQIdx = 0; peQIdx < peQuickDefs.Length; peQIdx++)
+                {
+                    string[] peQDef = peQuickDefs[peQIdx];
+                    int peQW = peQuickWidths[peQIdx];
+                    var peQBtn = new EmbossedButton
+                    {
+                        Left = peQuickX,
+                        Top = 434,
+                        Width = peQW,
+                        Height = 22,
+                        Radius = 6,
+                        Palette = Palette,
+                        Variant = 0,
+                        Font = new Font("Consolas", 7.6f, FontStyle.Bold),
+                        Text = peQDef[1],
+                        Tag = peQDef[0]
+                    };
+                    peArgsTip.SetToolTip(peQBtn, peQDef[2]);
+                    peQBtn.Click += (s, e) =>
+                    {
+                        var qClicked = s as EmbossedButton;
+                        if (qClicked != null)
+                        {
+                            peArgsTb.Text = (qClicked.Tag as string) ?? "";
+                            peSyncQuickStates();
+                        }
+                    };
+                    peQuickButtons.Add(peQBtn);
+                    peDlg.Controls.Add(peQBtn);
+                    peQuickX += peQW + 4;
+                }
+                peArgsTb.TextChanged += (s, e) => peSyncQuickStates();
+                peSyncQuickStates();
+
+                peArgsRefBtn.Click += (s, e) =>
+                {
+                    string peChosenSwitch = ShowSilentSwitchReferenceDialog(peDlg, peArgsTb.Text);
+                    if (peChosenSwitch != null)
+                    {
+                        peArgsTb.Text = peChosenSwitch;
+                        peSyncQuickStates();
+                    }
+                };
+
+                var peDescKoLbl = new Label { Left = 24, Top = 474, Width = 248, Height = 18, Text = IsKorean ? "설명 (한글)" : "Description (Korean)", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
                 TextBox peDescKoTb;
-                var peDescKoWell = CreateStyledInputWell(24, 468, 248, 38, editProg.DescriptionKo ?? "", Font, out peDescKoTb);
+                var peDescKoWell = CreateStyledInputWell(24, 496, 248, 38, editProg.DescriptionKo ?? "", Font, out peDescKoTb);
 
-                var peDescEnLbl = new Label { Left = 288, Top = 446, Width = 248, Height = 18, Text = IsKorean ? "설명 (영문)" : "Description (English)", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
+                var peDescEnLbl = new Label { Left = 288, Top = 474, Width = 248, Height = 18, Text = IsKorean ? "설명 (영문)" : "Description (English)", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
                 TextBox peDescEnTb;
-                var peDescEnWell = CreateStyledInputWell(288, 468, 248, 38, editProg.DescriptionEn ?? "", Font, out peDescEnTb);
+                var peDescEnWell = CreateStyledInputWell(288, 496, 248, 38, editProg.DescriptionEn ?? "", Font, out peDescEnTb);
 
                 var peCheckBox = new CheckBox
                 {
                     Left = 24,
-                    Top = 524,
+                    Top = 552,
                     Width = 280,
                     Height = 24,
                     Checked = editProg.Checked,
@@ -5621,7 +5715,7 @@ ${progInitLines}
                 var peCancelBtn = new EmbossedButton
                 {
                     Left = 362,
-                    Top = 566,
+                    Top = 594,
                     Width = 82,
                     Height = 36,
                     Radius = 8,
@@ -5634,7 +5728,7 @@ ${progInitLines}
                 var peSaveBtn = new EmbossedButton
                 {
                     Left = 454,
-                    Top = 566,
+                    Top = 594,
                     Width = 82,
                     Height = 36,
                     Radius = 8,
@@ -5673,7 +5767,7 @@ ${progInitLines}
                 {
                     peEmojiLbl, peEmojiWell, peFileIconBtn, peCatLbl, peCatWell,
                     peNameKoLbl, peNameKoWell, peNameEnLbl, peNameEnWell,
-                    peExeLbl, peExeWell, peBrowseBtn, peArgsLbl, peArgsWell,
+                    peExeLbl, peExeWell, peBrowseBtn, peArgsLbl, peArgsRefBtn, peArgsWell,
                     peDescKoLbl, peDescKoWell, peDescEnLbl, peDescEnWell,
                     peCheckBox, peCancelBtn, peSaveBtn
                 });
@@ -5708,6 +5802,247 @@ ${progInitLines}
                     }
                 }
             }
+        }
+
+        private string ShowSilentSwitchReferenceDialog(IWin32Window ownerWin, string currentArgs)
+        {
+            Panel srHdrPanel;
+            EmbossedButton srCloseXBtn;
+            string srSelectedFlag = null;
+            string srCurTrim = (currentArgs ?? "").Trim();
+
+            using (var srDlg = CreateStyledModalBase(580, 520, IsKorean ? "무인 설치 스위치 빠른 참조" : "Silent Switch Quick Reference", out srHdrPanel, out srCloseXBtn))
+            using (var srTip = new ToolTip())
+            {
+                srTip.AutoPopDelay = 12000;
+                srTip.InitialDelay = 200;
+                srTip.ShowAlways = true;
+
+                var srSubLbl = new Label
+                {
+                    Left = 22,
+                    Top = 66,
+                    Width = 536,
+                    Height = 22,
+                    BackColor = Palette.Surface,
+                    ForeColor = Palette.FgSecondary,
+                    Font = SubUiFont,
+                    Text = IsKorean
+                        ? "Inno Setup, Nullsoft(NSIS), MSI 등 설치기별 대표 스위치를 선택하면 바로 입력됩니다."
+                        : "Pick a preset below to populate the Silent Options box for NSIS, Inno Setup, MSI, and more."
+                };
+
+                var srListPanel = new Panel
+                {
+                    Left = 18,
+                    Top = 94,
+                    Width = 544,
+                    Height = 366,
+                    AutoScroll = true,
+                    BackColor = Palette.Canvas
+                };
+
+                string[][] srRows = new string[][]
+                {
+                    new string[]
+                    {
+                        "Nullsoft (NSIS)",
+                        "/S",
+                        IsKorean ? "7-Zip, 반디집, 팟플레이어, 카카오톡" : "7-Zip, Bandizip, PotPlayer, KakaoTalk",
+                        IsKorean ? "반드시 대문자 /S 를 사용하세요 (소문자 /s는 무시됨)." : "Case-sensitive: uppercase /S required (lowercase /s is ignored)."
+                    },
+                    new string[]
+                    {
+                        "Inno Setup",
+                        "/VERYSILENT /NORESTART",
+                        IsKorean ? "VS Code, RocketDock, Uninstall Tool 등" : "VS Code, RocketDock, Uninstall Tool, utilities",
+                        IsKorean ? "완전 숨김은 /VERYSILENT, 진행 막대만 보려면 /SILENT 를 사용하세요." : "Use /VERYSILENT for hidden setup or /SILENT for progress bar only."
+                    },
+                    new string[]
+                    {
+                        "Windows Installer (.msi)",
+                        "/qn /norestart",
+                        IsKorean ? "MSI 드라이버 패키지, 기업용 오피스·런타임" : "MSI driver packages, enterprise office & runtimes",
+                        IsKorean ? ".msi 파일은 msiexec.exe 로 자동 실행됩니다 (/qb 는 진행 바 표시)." : ".msi launches via msiexec.exe (/qn silent, /qb basic progress)."
+                    },
+                    new string[]
+                    {
+                        IsKorean ? "경량 / 전용 Setup (/silent)" : "Lightweight Setup (/silent)",
+                        "/silent",
+                        IsKorean ? "StartAllBack 등 경량 단일 설치 파일" : "StartAllBack and lightweight standalone setups",
+                        IsKorean ? "단독 경량 인스톨러에서 주로 사용되는 무인 스위치입니다." : "Common unattended flag for lightweight standalone installers."
+                    },
+                    new string[]
+                    {
+                        "Chrome / Edge / Whale",
+                        "/silent /install",
+                        "Google Chrome, Microsoft Edge, Naver Whale",
+                        IsKorean ? "Chromium 기반 웹 브라우저 공식 설치 파일에 사용합니다." : "Standard flag for Chromium-based browser installers."
+                    },
+                    new string[]
+                    {
+                        "InstallShield",
+                        "/s",
+                        IsKorean ? "InstallShield 기반 Setup.exe 패키지" : "InstallShield-packaged Setup.exe installers",
+                        IsKorean ? "내부에 MSI가 포함된 InstallShield 라면 /s /v\\"/qn\\" 도 활용합니다." : "Lowercase /s; if MSI-wrapped, /s /v\\"/qn\\" may be needed."
+                    },
+                    new string[]
+                    {
+                        "Mozilla Firefox",
+                        "-ms",
+                        "Firefox Setup.exe",
+                        IsKorean ? "Mozilla Firefox 공식 Windows 설치기 전용 스위치입니다." : "Official Mozilla Firefox Windows installer silent flag."
+                    },
+                    new string[]
+                    {
+                        "WiX / .NET Bootstrapper",
+                        "/quiet /norestart",
+                        IsKorean ? ".NET 런타임, Visual C++ 재배포 패키지" : ".NET Runtimes, Visual C++ Redistributables",
+                        IsKorean ? "Microsoft WiX Burn 및 최신 재배포 패키지 표준 스위치입니다." : "Standard quiet flag for WiX Burn and Visual C++ installers."
+                    },
+                    new string[]
+                    {
+                        IsKorean ? "포터블 / 스크립트 (.cmd·.bat)" : "Portable / Script (.cmd, .bat)",
+                        "",
+                        IsKorean ? "AcrobatProPortable, MAS_AIO.cmd 등" : "AcrobatProPortable, MAS_AIO.cmd, etc.",
+                        IsKorean ? "설치 과정이 없는 포터블·배치 파일은 옵션을 비워 두어야 합니다." : "Keep empty for portable executables and batch scripts."
+                    }
+                };
+
+                int srY = 6;
+                for (int srIdx = 0; srIdx < srRows.Length; srIdx++)
+                {
+                    string[] srRow = srRows[srIdx];
+                    string srEngine = srRow[0];
+                    string srFlag = srRow[1];
+                    string srExamples = srRow[2];
+                    string srNote = srRow[3];
+                    bool srIsCurrent = string.Equals(srCurTrim, srFlag, StringComparison.Ordinal);
+
+                    var srCard = new EmbossedPanel
+                    {
+                        Left = 6,
+                        Top = srY,
+                        Width = 512,
+                        Height = 72,
+                        Radius = 9,
+                        IsWell = true,
+                        Palette = Palette,
+                        ZoneColor = srIsCurrent ? Palette.TintSky : Palette.Surface,
+                        CustomBorder = srIsCurrent ? Palette.AccentBlue : Palette.BorderSoft
+                    };
+                    var srEngineLbl = new Label
+                    {
+                        Left = 12,
+                        Top = 8,
+                        Width = 178,
+                        Height = 18,
+                        BackColor = srIsCurrent ? Palette.TintSky : Palette.Surface,
+                        ForeColor = Palette.FgPrimary,
+                        Font = BoldUiFont,
+                        Text = srEngine
+                    };
+                    string srShownFlag = string.IsNullOrEmpty(srFlag)
+                        ? (IsKorean ? "(비우기 / 인자 없음)" : "(Empty / No flags)")
+                        : srFlag;
+                    var srFlagLbl = new Label
+                    {
+                        Left = 194,
+                        Top = 7,
+                        Width = 224,
+                        Height = 20,
+                        BackColor = Palette.Well,
+                        ForeColor = Palette.AccentEmerald,
+                        Font = new Font("Consolas", 8.8f, FontStyle.Bold),
+                        TextAlign = ContentAlignment.MiddleLeft,
+                        Text = " " + srShownFlag
+                    };
+                    var srExLbl = new Label
+                    {
+                        Left = 12,
+                        Top = 30,
+                        Width = 406,
+                        Height = 16,
+                        BackColor = srIsCurrent ? Palette.TintSky : Palette.Surface,
+                        ForeColor = Palette.FgSecondary,
+                        Font = SubUiFont,
+                        Text = srExamples
+                    };
+                    var srNoteLbl = new Label
+                    {
+                        Left = 12,
+                        Top = 48,
+                        Width = 406,
+                        Height = 16,
+                        BackColor = srIsCurrent ? Palette.TintSky : Palette.Surface,
+                        ForeColor = Palette.FgSecondary,
+                        Font = new Font("Malgun Gothic", 7.6f, FontStyle.Regular),
+                        Text = srNote
+                    };
+                    var srApplyBtn = new EmbossedButton
+                    {
+                        Left = 426,
+                        Top = 18,
+                        Width = 74,
+                        Height = 34,
+                        Radius = 7,
+                        Palette = Palette,
+                        Variant = srIsCurrent ? 1 : 0,
+                        Font = BoldUiFont,
+                        Text = srIsCurrent ? (IsKorean ? "적용됨" : "Active") : (IsKorean ? "적용" : "Apply"),
+                        Tag = srFlag
+                    };
+                    srTip.SetToolTip(srCard, srNote);
+                    srTip.SetToolTip(srFlagLbl, srNote);
+                    srTip.SetToolTip(srApplyBtn, srNote);
+                    srApplyBtn.Click += (s, e) =>
+                    {
+                        var clickedSrBtn = s as EmbossedButton;
+                        if (clickedSrBtn != null)
+                        {
+                            srSelectedFlag = (clickedSrBtn.Tag as string) ?? "";
+                            srDlg.DialogResult = DialogResult.OK;
+                            srDlg.Close();
+                        }
+                    };
+
+                    srCard.Controls.AddRange(new Control[] { srEngineLbl, srFlagLbl, srExLbl, srNoteLbl, srApplyBtn });
+                    srListPanel.Controls.Add(srCard);
+                    srY += 78;
+                }
+
+                var srTipLbl = new Label
+                {
+                    Left = 22,
+                    Top = 474,
+                    Width = 416,
+                    Height = 20,
+                    BackColor = Palette.Surface,
+                    ForeColor = Palette.AccentBlue,
+                    Font = SubUiFont,
+                    Text = IsKorean
+                        ? "팁: CMD에서 '설치파일.exe /?' 를 실행하면 지원 스위치를 직접 확인할 수 있습니다."
+                        : "Tip: Run 'installer.exe /?' in CMD to check supported flags."
+                };
+                var srCloseBtn = new EmbossedButton
+                {
+                    Left = 472,
+                    Top = 468,
+                    Width = 86,
+                    Height = 34,
+                    Radius = 8,
+                    Palette = Palette,
+                    Variant = 0,
+                    Font = BoldUiFont,
+                    Text = IsKorean ? "닫기" : "Close",
+                    DialogResult = DialogResult.Cancel
+                };
+
+                srDlg.Controls.AddRange(new Control[] { srSubLbl, srListPanel, srTipLbl, srCloseBtn });
+                srDlg.CancelButton = srCloseBtn;
+                srDlg.ShowDialog(ownerWin ?? this);
+            }
+            return srSelectedFlag;
         }
 
         private bool ReorderProgramRelative(string draggedId, string targetId, bool insertAfter)
