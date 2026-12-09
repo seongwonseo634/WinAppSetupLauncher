@@ -1847,6 +1847,8 @@ ${emojiInitLines}
         private EmbossedButton BrowseBtn;
         private EmbossedButton ScanBtn;
         private EmbossedButton ScanProgBtn;
+        private EmbossedButton AddCategoryBtn;
+        private EmbossedButton AddProgramBtn;
         private EmbossedButton LangBtn;
         private EmbossedButton ThemeBtn;
 
@@ -2085,13 +2087,19 @@ ${progInitLines}
                 }
             };
 
-            ScanBtn = new EmbossedButton { Left = 570, Top = 11, Width = 90, Height = 32, Radius = 8, Variant = 4, Font = BoldUiFont };
+            ScanBtn = new EmbossedButton { Left = 570, Top = 11, Width = 80, Height = 32, Radius = 8, Variant = 4, Font = BoldUiFont };
             ScanBtn.Click += (s, e) => ScanDiskFolders(false);
 
-            ScanProgBtn = new EmbossedButton { Left = 666, Top = 11, Width = 124, Height = 32, Radius = 8, Variant = 1, IconEmoji = "\\ud83d\\udd0d", IconSize = 14, Font = BoldUiFont };
+            ScanProgBtn = new EmbossedButton { Left = 656, Top = 11, Width = 116, Height = 32, Radius = 8, Variant = 1, IconEmoji = "\\ud83d\\udd0d", IconSize = 14, Font = BoldUiFont };
             ScanProgBtn.Click += (s, e) => ScanProgramsInRoot();
 
-            LangBtn = new EmbossedButton { Left = 1052, Top = 11, Width = 104, Height = 32, Radius = 8 };
+            AddCategoryBtn = new EmbossedButton { Left = 778, Top = 11, Width = 120, Height = 32, Radius = 8, Variant = 0, IconEmoji = "\\ud83d\\udcc1", IconSize = 14, Font = BoldUiFont };
+            AddCategoryBtn.Click += (s, e) => ShowCategoryEditDialog(null);
+
+            AddProgramBtn = new EmbossedButton { Left = 904, Top = 11, Width = 118, Height = 32, Radius = 8, Variant = 0, Font = BoldUiFont };
+            AddProgramBtn.Click += (s, e) => ShowProgramEditDialog(null);
+
+            LangBtn = new EmbossedButton { Left = 1076, Top = 11, Width = 96, Height = 32, Radius = 8 };
             LangBtn.Click += (s, e) =>
             {
                 IsKorean = !IsKorean;
@@ -2102,7 +2110,7 @@ ${progInitLines}
                 SaveCatalog();
             };
 
-            ThemeBtn = new EmbossedButton { Left = 1164, Top = 11, Width = 104, Height = 32, Radius = 8 };
+            ThemeBtn = new EmbossedButton { Left = 1178, Top = 11, Width = 96, Height = 32, Radius = 8 };
             ThemeBtn.Click += (s, e) =>
             {
                 IsDark = !IsDark;
@@ -2116,7 +2124,7 @@ ${progInitLines}
             ToolbarPanel.Controls.AddRange(new Control[]
             {
                 PathLabel, PathWell, PresetDBtn, PresetPeBtn, PresetRelBtn,
-                BrowseBtn, ScanBtn, ScanProgBtn, LangBtn, ThemeBtn
+                BrowseBtn, ScanBtn, ScanProgBtn, AddCategoryBtn, AddProgramBtn, LangBtn, ThemeBtn
             });
 
             // Footer Zone
@@ -2539,8 +2547,41 @@ ${progInitLines}
             }
             if (ToolbarPanel != null && ThemeBtn != null && LangBtn != null)
             {
-                ThemeBtn.Left = Math.Max(980, ToolbarPanel.ClientSize.Width - ThemeBtn.Width - 16);
-                LangBtn.Left = ThemeBtn.Left - LangBtn.Width - 8;
+                ThemeBtn.Width = 96;
+                LangBtn.Width = 96;
+                ThemeBtn.Left = Math.Max(990, ToolbarPanel.ClientSize.Width - ThemeBtn.Width - 16);
+                LangBtn.Left = ThemeBtn.Left - LangBtn.Width - 6;
+
+                if (PathLabel != null && PathWell != null && PathBox != null && PresetDBtn != null && PresetPeBtn != null && PresetRelBtn != null && BrowseBtn != null && ScanBtn != null && ScanProgBtn != null && AddCategoryBtn != null && AddProgramBtn != null)
+                {
+                    PathLabel.Left = 16;
+                    PathLabel.Width = 62;
+                    PathWell.Left = 82;
+                    PresetDBtn.Width = 38;
+                    PresetPeBtn.Width = 64;
+                    PresetRelBtn.Width = 38;
+                    BrowseBtn.Width = 80;
+                    ScanBtn.Width = 80;
+                    ScanProgBtn.Width = 116;
+                    AddCategoryBtn.Width = 120;
+                    AddProgramBtn.Width = 118;
+
+                    int tbLeftMax = LangBtn.Left - 10;
+                    int tbFixedTail = 6 + PresetDBtn.Width + 4 + PresetPeBtn.Width + 4 + PresetRelBtn.Width + 6 + BrowseBtn.Width + 6 + ScanBtn.Width + 6 + ScanProgBtn.Width + 6 + AddCategoryBtn.Width + 6 + AddProgramBtn.Width;
+                    int tbPathW = Math.Max(112, Math.Min(216, tbLeftMax - PathWell.Left - tbFixedTail));
+                    PathWell.Width = tbPathW;
+                    PathBox.Width = Math.Max(92, tbPathW - 20);
+
+                    int tbX = PathWell.Left + PathWell.Width + 6;
+                    PresetDBtn.Left = tbX; tbX += PresetDBtn.Width + 4;
+                    PresetPeBtn.Left = tbX; tbX += PresetPeBtn.Width + 4;
+                    PresetRelBtn.Left = tbX; tbX += PresetRelBtn.Width + 6;
+                    BrowseBtn.Left = tbX; tbX += BrowseBtn.Width + 6;
+                    ScanBtn.Left = tbX; tbX += ScanBtn.Width + 6;
+                    ScanProgBtn.Left = tbX; tbX += ScanProgBtn.Width + 6;
+                    AddCategoryBtn.Left = tbX; tbX += AddCategoryBtn.Width + 6;
+                    AddProgramBtn.Left = tbX;
+                }
             }
             if (FooterPanel != null && FooterInstallBtn != null && StatusLabel != null)
             {
@@ -3012,7 +3053,7 @@ ${progInitLines}
             EmbossedButton[] allBtns = new EmbossedButton[]
             {
                 NavLauncherBtn, NavHelpBtn, HeaderInstallBtn, PresetDBtn, PresetPeBtn, PresetRelBtn,
-                BrowseBtn, ScanBtn, ScanProgBtn, LangBtn, ThemeBtn, SelectAllBtn, FooterInstallBtn
+                BrowseBtn, ScanBtn, ScanProgBtn, AddCategoryBtn, AddProgramBtn, LangBtn, ThemeBtn, SelectAllBtn, FooterInstallBtn
             };
             foreach (var b in allBtns)
             {
@@ -3036,6 +3077,10 @@ ${progInitLines}
             BrowseBtn.Text = IsKorean ? "폴더 찾기..." : "Browse...";
             ScanBtn.Text = IsKorean ? "폴더 스캔" : "Scan Disk";
             ScanProgBtn.Text = IsKorean ? "프로그램 스캔" : "Scan Programs";
+            AddCategoryBtn.IconEmoji = "\\ud83d\\udcc1";
+            AddCategoryBtn.IconSize = 14;
+            AddCategoryBtn.Text = IsKorean ? "서브폴더 추가" : "+ Subfolder";
+            AddProgramBtn.Text = IsKorean ? "+ 프로그램 추가" : "+ Add Program";
             LangBtn.IconEmoji = "\\ud83c\\udf10";
             LangBtn.IconSize = 15;
             LangBtn.Text = IsKorean ? "English" : "한국어";
@@ -4965,12 +5010,34 @@ ${progInitLines}
 
         private void ShowCategoryEditDialog(CategoryDef editCat)
         {
-            if (editCat == null) return;
+            bool ceIsNew = (editCat == null);
+            int ceMaxOrd = 0;
+            for (int ceMIdx = 0; ceMIdx < Categories.Count; ceMIdx++)
+            {
+                if (Categories[ceMIdx].Order > ceMaxOrd) ceMaxOrd = Categories[ceMIdx].Order;
+            }
+            CategoryDef ceWorkCat = ceIsNew
+                ? new CategoryDef
+                {
+                    Id = "cat-" + DateTime.Now.Ticks.ToString(),
+                    Order = ceMaxOrd + 1,
+                    Emoji = "\\ud83d\\udcc1",
+                    FolderName = "",
+                    NameKo = "",
+                    NameEn = "",
+                    DescriptionKo = "",
+                    DescriptionEn = ""
+                }
+                : editCat;
+
             Panel ceHdrPanel;
             EmbossedButton ceCloseXBtn;
-            using (var ceDlg = CreateStyledModalBase(540, 514, IsKorean ? "서브폴더 편집" : "Edit Subfolder", out ceHdrPanel, out ceCloseXBtn))
+            string ceDlgTitle = ceIsNew
+                ? (IsKorean ? "새 서브폴더 추가" : "Add New Subfolder")
+                : (IsKorean ? "서브폴더 편집" : "Edit Subfolder");
+            using (var ceDlg = CreateStyledModalBase(540, 514, ceDlgTitle, out ceHdrPanel, out ceCloseXBtn))
             {
-                string ceCurrentEmoji = string.IsNullOrEmpty(editCat.Emoji) ? "\\ud83d\\udcc1" : editCat.Emoji;
+                string ceCurrentEmoji = string.IsNullOrEmpty(ceWorkCat.Emoji) ? "\\ud83d\\udcc1" : ceWorkCat.Emoji;
 
                 var ceEmojiLbl = new Label { Left = 24, Top = 74, Width = 128, Height = 18, Text = IsKorean ? "아이콘 이모지" : "Icon Emoji", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
                 var ceEmojiWell = new EmbossedPanel
@@ -5005,11 +5072,11 @@ ${progInitLines}
 
                 var ceOrderLbl = new Label { Left = 164, Top = 74, Width = 112, Height = 18, Text = IsKorean ? "정렬 번호" : "Order", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
                 TextBox ceOrderTb;
-                var ceOrderWell = CreateStyledInputWell(164, 96, 112, 38, Math.Max(1, Math.Min(999, editCat.Order)).ToString(), new Font("Malgun Gothic", 9.5f), out ceOrderTb);
+                var ceOrderWell = CreateStyledInputWell(164, 96, 112, 38, Math.Max(1, Math.Min(999, ceWorkCat.Order)).ToString(), new Font("Malgun Gothic", 9.5f), out ceOrderTb);
 
                 var ceFolderLbl = new Label { Left = 288, Top = 74, Width = 228, Height = 18, Text = IsKorean ? "실제 폴더명 (드라이브 하위 폴더) *" : "Disk Subfolder Name *", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
                 TextBox ceFolderTb;
-                var ceFolderWell = CreateStyledInputWell(288, 96, 228, 38, editCat.FolderName ?? "", Font, out ceFolderTb);
+                var ceFolderWell = CreateStyledInputWell(288, 96, 228, 38, ceWorkCat.FolderName ?? "", Font, out ceFolderTb);
 
                 string[] ceEmojiPresets = new string[]
                 {
@@ -5084,19 +5151,19 @@ ${progInitLines}
 
                 var ceNameKoLbl = new Label { Left = 24, Top = 240, Width = 239, Height = 18, Text = IsKorean ? "분류명 (한글) *" : "Name (Korean) *", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
                 TextBox ceNameKoTb;
-                var ceNameKoWell = CreateStyledInputWell(24, 262, 239, 38, editCat.NameKo ?? "", Font, out ceNameKoTb);
+                var ceNameKoWell = CreateStyledInputWell(24, 262, 239, 38, ceWorkCat.NameKo ?? "", Font, out ceNameKoTb);
 
                 var ceNameEnLbl = new Label { Left = 277, Top = 240, Width = 239, Height = 18, Text = IsKorean ? "분류명 (영문)" : "Name (English)", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
                 TextBox ceNameEnTb;
-                var ceNameEnWell = CreateStyledInputWell(277, 262, 239, 38, editCat.NameEn ?? "", Font, out ceNameEnTb);
+                var ceNameEnWell = CreateStyledInputWell(277, 262, 239, 38, ceWorkCat.NameEn ?? "", Font, out ceNameEnTb);
 
                 var ceDescKoLbl = new Label { Left = 24, Top = 316, Width = 239, Height = 18, Text = IsKorean ? "설명 (한글)" : "Description (Korean)", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
                 TextBox ceDescKoTb;
-                var ceDescKoWell = CreateStyledInputWell(24, 338, 239, 38, editCat.DescriptionKo ?? "", Font, out ceDescKoTb);
+                var ceDescKoWell = CreateStyledInputWell(24, 338, 239, 38, ceWorkCat.DescriptionKo ?? "", Font, out ceDescKoTb);
 
                 var ceDescEnLbl = new Label { Left = 277, Top = 316, Width = 239, Height = 18, Text = IsKorean ? "설명 (영문)" : "Description (English)", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
                 TextBox ceDescEnTb;
-                var ceDescEnWell = CreateStyledInputWell(277, 338, 239, 38, editCat.DescriptionEn ?? "", Font, out ceDescEnTb);
+                var ceDescEnWell = CreateStyledInputWell(277, 338, 239, 38, ceWorkCat.DescriptionEn ?? "", Font, out ceDescEnTb);
 
                 var ceHintLbl = new Label
                 {
@@ -5107,9 +5174,13 @@ ${progInitLines}
                     BackColor = Palette.Surface,
                     ForeColor = Palette.FgSecondary,
                     Font = SubUiFont,
-                    Text = IsKorean
-                        ? "실제 폴더명을 변경하면 현재 루트 경로에 해당 폴더가 있을 경우 폴더 이름도 함께 바뀝니다."
-                        : "Changing Actual Folder renames the matching directory under the root path if it exists."
+                    Text = ceIsNew
+                        ? (IsKorean
+                            ? "실제 폴더명을 비워 두면 '정렬번호. 분류명' 형식으로 자동 지정되며 루트 폴더에 생성됩니다."
+                            : "Leave Disk Subfolder Name blank to auto-name as 'Order. Name' inside the root folder.")
+                        : (IsKorean
+                            ? "실제 폴더명을 변경하면 현재 루트 경로에 해당 폴더가 있을 경우 폴더 이름도 함께 바뀝니다."
+                            : "Changing Actual Folder renames the matching directory under the root path if it exists.")
                 };
 
                 var ceDelBtn = new EmbossedButton
@@ -5124,7 +5195,8 @@ ${progInitLines}
                     IconEmoji = "\\ud83d\\uddd1\\ufe0f",
                     IconSize = 15,
                     Text = IsKorean ? "삭제" : "Delete",
-                    Font = BoldUiFont
+                    Font = BoldUiFont,
+                    Visible = !ceIsNew
                 };
                 var ceCancelBtn = new EmbossedButton
                 {
@@ -5161,6 +5233,13 @@ ${progInitLines}
                         ceSyncEmojiSelection(ceEmojiTb.Text);
                         ceEmojiTb.Visible = false;
                     }
+                    if (ceIsNew && string.IsNullOrWhiteSpace(ceFolderTb.Text) && !string.IsNullOrWhiteSpace(ceNameKoTb.Text))
+                    {
+                        int ceAutoOrd = ceWorkCat.Order;
+                        int.TryParse((ceOrderTb.Text ?? "").Trim(), out ceAutoOrd);
+                        if (ceAutoOrd <= 0) ceAutoOrd = ceWorkCat.Order;
+                        ceFolderTb.Text = string.Format("{0}. {1}", ceAutoOrd, ceNameKoTb.Text.Trim());
+                    }
                     if (string.IsNullOrWhiteSpace(ceFolderTb.Text) || string.IsNullOrWhiteSpace(ceNameKoTb.Text))
                     {
                         ShowStyledAlertDialog(
@@ -5176,8 +5255,9 @@ ${progInitLines}
                 };
                 ceDelBtn.Click += (s, e) =>
                 {
-                    int ceChildCnt = Programs.Count(p => p.CategoryId == editCat.Id);
-                    string ceDisp = IsKorean ? editCat.NameKo : (string.IsNullOrEmpty(editCat.NameEn) ? editCat.NameKo : editCat.NameEn);
+                    if (ceIsNew) return;
+                    int ceChildCnt = Programs.Count(p => p.CategoryId == ceWorkCat.Id);
+                    string ceDisp = IsKorean ? ceWorkCat.NameKo : (string.IsNullOrEmpty(ceWorkCat.NameEn) ? ceWorkCat.NameKo : ceWorkCat.NameEn);
                     string ceDelMsg = IsKorean
                         ? string.Format("'{0}' 서브폴더와 포함된 프로그램 {1}개를 목록에서 삭제하시겠습니까?", ceDisp, ceChildCnt)
                         : string.Format("Delete subfolder '{0}' and its {1} listed programs?", ceDisp, ceChildCnt);
@@ -5200,12 +5280,12 @@ ${progInitLines}
                 ceDlg.CancelButton = ceCancelBtn;
                 ceDlg.ShowDialog(this);
 
-                if (ceShouldDelete)
+                if (ceShouldDelete && !ceIsNew)
                 {
-                    string ceRemovedName = IsKorean ? editCat.NameKo : (string.IsNullOrEmpty(editCat.NameEn) ? editCat.NameKo : editCat.NameEn);
-                    Programs.RemoveAll(p => p.CategoryId == editCat.Id);
-                    Categories.Remove(editCat);
-                    if (ActiveCategoryId == editCat.Id) ActiveCategoryId = "all";
+                    string ceRemovedName = IsKorean ? ceWorkCat.NameKo : (string.IsNullOrEmpty(ceWorkCat.NameEn) ? ceWorkCat.NameKo : ceWorkCat.NameEn);
+                    Programs.RemoveAll(p => p.CategoryId == ceWorkCat.Id);
+                    Categories.Remove(ceWorkCat);
+                    if (ActiveCategoryId == ceWorkCat.Id) ActiveCategoryId = "all";
                     RefreshResolvedPathsCache();
                     SaveCatalog();
                     RefreshCategories();
@@ -5219,9 +5299,22 @@ ${progInitLines}
                 }
                 else if (ceShouldSave)
                 {
-                    string ceOldFolder = (editCat.FolderName ?? "").Trim();
+                    string ceOldFolder = (ceWorkCat.FolderName ?? "").Trim();
                     string ceNewFolder = ceFolderTb.Text.Trim();
-                    if (!string.Equals(ceOldFolder, ceNewFolder, StringComparison.OrdinalIgnoreCase))
+                    if (ceIsNew)
+                    {
+                        try
+                        {
+                            string ceNewRootDir = ResolveRootCandidate(BaseInstallerDir);
+                            if (!string.IsNullOrEmpty(ceNewRootDir) && Directory.Exists(ceNewRootDir))
+                            {
+                                string ceCreateSubPath = Path.Combine(ceNewRootDir, ceNewFolder);
+                                if (!Directory.Exists(ceCreateSubPath)) Directory.CreateDirectory(ceCreateSubPath);
+                            }
+                        }
+                        catch { }
+                    }
+                    else if (!string.Equals(ceOldFolder, ceNewFolder, StringComparison.OrdinalIgnoreCase))
                     {
                         try
                         {
@@ -5235,18 +5328,23 @@ ${progInitLines}
                         }
                         catch { }
                     }
-                    int ceParsedOrder = editCat.Order;
+                    int ceParsedOrder = ceWorkCat.Order;
                     if (!int.TryParse((ceOrderTb.Text ?? "").Trim(), out ceParsedOrder))
                     {
-                        ceParsedOrder = editCat.Order;
+                        ceParsedOrder = ceWorkCat.Order;
                     }
-                    editCat.Emoji = string.IsNullOrWhiteSpace(ceCurrentEmoji) ? "\\ud83d\\udcc1" : ceCurrentEmoji.Trim();
-                    editCat.Order = Math.Max(1, Math.Min(999, ceParsedOrder));
-                    editCat.FolderName = ceNewFolder;
-                    editCat.NameKo = ceNameKoTb.Text.Trim();
-                    editCat.NameEn = string.IsNullOrWhiteSpace(ceNameEnTb.Text) ? editCat.NameKo : ceNameEnTb.Text.Trim();
-                    editCat.DescriptionKo = (ceDescKoTb.Text ?? "").Trim();
-                    editCat.DescriptionEn = (ceDescEnTb.Text ?? "").Trim();
+                    ceWorkCat.Emoji = string.IsNullOrWhiteSpace(ceCurrentEmoji) ? "\\ud83d\\udcc1" : ceCurrentEmoji.Trim();
+                    ceWorkCat.Order = Math.Max(1, Math.Min(999, ceParsedOrder));
+                    ceWorkCat.FolderName = ceNewFolder;
+                    ceWorkCat.NameKo = ceNameKoTb.Text.Trim();
+                    ceWorkCat.NameEn = string.IsNullOrWhiteSpace(ceNameEnTb.Text) ? ceWorkCat.NameKo : ceNameEnTb.Text.Trim();
+                    ceWorkCat.DescriptionKo = (ceDescKoTb.Text ?? "").Trim();
+                    ceWorkCat.DescriptionEn = (ceDescEnTb.Text ?? "").Trim();
+                    if (ceIsNew)
+                    {
+                        Categories.Add(ceWorkCat);
+                        ActiveCategoryId = ceWorkCat.Id;
+                    }
                     var ceSortedCats = Categories.OrderBy(x => x.Order).ToList();
                     Categories.Clear();
                     Categories.AddRange(ceSortedCats);
@@ -5256,9 +5354,13 @@ ${progInitLines}
                     RefreshGrid();
                     if (StatusLabel != null)
                     {
-                        StatusLabel.Text = IsKorean
-                            ? string.Format("'{0}' 서브폴더 정보가 저장되었습니다.", editCat.NameKo)
-                            : string.Format("Saved subfolder '{0}'.", editCat.NameEn);
+                        StatusLabel.Text = ceIsNew
+                            ? (IsKorean
+                                ? string.Format("'{0}' 서브폴더가 추가되었습니다.", ceWorkCat.NameKo)
+                                : string.Format("Added subfolder '{0}'.", ceWorkCat.NameEn))
+                            : (IsKorean
+                                ? string.Format("'{0}' 서브폴더 정보가 저장되었습니다.", ceWorkCat.NameKo)
+                                : string.Format("Saved subfolder '{0}'.", ceWorkCat.NameEn));
                     }
                 }
             }
@@ -5266,10 +5368,43 @@ ${progInitLines}
 
         private void ShowProgramEditDialog(ProgramDef editProg)
         {
-            if (editProg == null) return;
+            bool peIsNew = (editProg == null);
+            if (peIsNew && Categories.Count == 0)
+            {
+                ShowStyledAlertDialog(
+                    this,
+                    IsKorean ? "서브폴더 필요" : "Subfolder Required",
+                    IsKorean ? "먼저 '서브폴더 추가'로 분류 폴더를 하나 이상 만들어 주세요." : "Please create at least one subfolder first."
+                );
+                return;
+            }
+            string peDefaultCatId = (ActiveCategoryId != "all" && Categories.Any(c => c.Id == ActiveCategoryId))
+                ? ActiveCategoryId
+                : (Categories.Count > 0 ? Categories[0].Id : "");
+            ProgramDef peWorkProg = peIsNew
+                ? new ProgramDef
+                {
+                    Id = "prog-" + DateTime.Now.Ticks.ToString(),
+                    CategoryId = peDefaultCatId,
+                    Emoji = "\\u2699\\ufe0f",
+                    NameKo = "",
+                    NameEn = "",
+                    ExeName = "",
+                    SilentArgs = "",
+                    DescriptionKo = "",
+                    DescriptionEn = "",
+                    Checked = true,
+                    UseFileIcon = false,
+                    IsAutoScanned = false
+                }
+                : editProg;
+
             Panel peHdrPanel;
             EmbossedButton peCloseXBtn;
-            using (var peDlg = CreateStyledModalBase(560, 652, IsKorean ? "프로그램 편집" : "Edit Program", out peHdrPanel, out peCloseXBtn))
+            string peDlgTitle = peIsNew
+                ? (IsKorean ? "새 프로그램 추가" : "Add New Program")
+                : (IsKorean ? "프로그램 편집" : "Edit Program");
+            using (var peDlg = CreateStyledModalBase(560, 652, peDlgTitle, out peHdrPanel, out peCloseXBtn))
             using (var peArgsTip = new ToolTip())
             {
                 peArgsTip.AutoPopDelay = 10000;
@@ -5277,10 +5412,10 @@ ${progInitLines}
                 peArgsTip.ReshowDelay = 120;
                 peArgsTip.ShowAlways = true;
 
-                string peCurrentEmoji = string.IsNullOrEmpty(editProg.Emoji) ? "\\u2699\\ufe0f" : editProg.Emoji;
-                bool peUseFileIcon = editProg.UseFileIcon || editProg.Emoji == "\\ud83d\\udcbf" || editProg.Emoji == "\\ud83d\\udcc2";
+                string peCurrentEmoji = string.IsNullOrEmpty(peWorkProg.Emoji) ? "\\u2699\\ufe0f" : peWorkProg.Emoji;
+                bool peUseFileIcon = peWorkProg.UseFileIcon || peWorkProg.Emoji == "\\ud83d\\udcbf" || peWorkProg.Emoji == "\\ud83d\\udcc2";
                 string peInitResolvedExe = null;
-                ResolvedPathCache.TryGetValue(editProg.Id, out peInitResolvedExe);
+                if (!peIsNew) ResolvedPathCache.TryGetValue(peWorkProg.Id, out peInitResolvedExe);
 
                 var peEmojiLbl = new Label { Left = 24, Top = 74, Width = 104, Height = 18, Text = IsKorean ? "아이콘 / 이모지" : "Icon / Emoji", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
                 var peEmojiWell = new EmbossedPanel
@@ -5394,7 +5529,7 @@ ${progInitLines}
                         Emoji = string.IsNullOrEmpty(peCatObj.Emoji) ? "\\ud83d\\udcc1" : peCatObj.Emoji,
                         Label = string.Format("{0} ({1})", peCatDispName, peCatObj.FolderName)
                     });
-                    if (peCatObj.Id == editProg.CategoryId) peSelectedIdx = peIdx;
+                    if (peCatObj.Id == peWorkProg.CategoryId) peSelectedIdx = peIdx;
                 }
                 if (peCatCombo.Items.Count > 0) peCatCombo.SelectedIndex = peSelectedIdx;
                 peCatClip.Controls.Add(peCatCombo);
@@ -5482,11 +5617,11 @@ ${progInitLines}
 
                 var peNameKoLbl = new Label { Left = 24, Top = 280, Width = 248, Height = 18, Text = IsKorean ? "프로그램명 (한글) *" : "Program Name (Korean) *", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
                 TextBox peNameKoTb;
-                var peNameKoWell = CreateStyledInputWell(24, 302, 248, 38, editProg.NameKo ?? "", Font, out peNameKoTb);
+                var peNameKoWell = CreateStyledInputWell(24, 302, 248, 38, peWorkProg.NameKo ?? "", Font, out peNameKoTb);
 
                 var peNameEnLbl = new Label { Left = 288, Top = 280, Width = 248, Height = 18, Text = IsKorean ? "프로그램명 (영문)" : "Program Name (English)", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
                 TextBox peNameEnTb;
-                var peNameEnWell = CreateStyledInputWell(288, 302, 248, 38, editProg.NameEn ?? "", Font, out peNameEnTb);
+                var peNameEnWell = CreateStyledInputWell(288, 302, 248, 38, peWorkProg.NameEn ?? "", Font, out peNameEnTb);
 
                 var peExeLbl = new Label
                 {
@@ -5500,17 +5635,25 @@ ${progInitLines}
                     Font = SubUiFont
                 };
                 TextBox peExeTb;
-                var peExeWell = CreateStyledInputWell(24, 392, 170, 38, editProg.ExeName ?? "", new Font("Consolas", 9.2f), out peExeTb);
+                var peExeWell = CreateStyledInputWell(24, 392, 170, 38, peWorkProg.ExeName ?? "", new Font("Consolas", 9.2f), out peExeTb);
+                peExeTb.TextChanged += (s, e) =>
+                {
+                    if (peIsNew && !peUseFileIcon && peCurrentEmoji == "\\u2699\\ufe0f" && (peExeTb.Text ?? "").Trim().Length >= 3)
+                    {
+                        string peGuessEm = GuessSmartEmoji(peNameKoTb.Text, peExeTb.Text);
+                        if (!string.IsNullOrEmpty(peGuessEm)) peSyncEmojiSelection(peGuessEm);
+                    }
+                };
 
                 Func<string> peFindDiskFileForPreview = () =>
                 {
                     string peRawExe = NormalizeRelPath(peExeTb.Text);
                     if (!string.IsNullOrEmpty(peRawExe) && Path.IsPathRooted(peRawExe) && File.Exists(peRawExe)) return peRawExe;
                     var peSelCatPreview = peCatCombo.SelectedItem as CategoryComboChoice;
-                    string pePrevCatId = peSelCatPreview != null ? peSelCatPreview.Id : editProg.CategoryId;
+                    string pePrevCatId = peSelCatPreview != null ? peSelCatPreview.Id : peWorkProg.CategoryId;
                     var peTempProg = new ProgramDef
                     {
-                        Id = editProg.Id,
+                        Id = peWorkProg.Id,
                         CategoryId = pePrevCatId,
                         NameKo = peNameKoTb.Text,
                         NameEn = peNameEnTb.Text,
@@ -5567,7 +5710,7 @@ ${progInitLines}
                     {
                         peFileDlg.Filter = "Installers (*.exe;*.msi;*.bat;*.cmd)|*.exe;*.msi;*.bat;*.cmd|All files (*.*)|*.*";
                         var peChosenCatChoice = peCatCombo.SelectedItem as CategoryComboChoice;
-                        string peChosenCatId = peChosenCatChoice != null ? peChosenCatChoice.Id : editProg.CategoryId;
+                        string peChosenCatId = peChosenCatChoice != null ? peChosenCatChoice.Id : peWorkProg.CategoryId;
                         var peChosenCat = Categories.FirstOrDefault(c => c.Id == peChosenCatId);
                         string peCatDir = peChosenCat != null ? FindCategoryDirInAnyRoot(peChosenCat) : null;
                         string peInitDir = (!string.IsNullOrEmpty(peCatDir) && Directory.Exists(peCatDir)) ? peCatDir : ResolveRootCandidate(BaseInstallerDir);
@@ -5589,6 +5732,15 @@ ${progInitLines}
                             else
                             {
                                 peExeTb.Text = pePicked;
+                            }
+                            if (peIsNew && string.IsNullOrWhiteSpace(peNameKoTb.Text))
+                            {
+                                string peStemName = Path.GetFileNameWithoutExtension(pePicked) ?? "";
+                                if (!string.IsNullOrEmpty(peStemName))
+                                {
+                                    peNameKoTb.Text = peStemName;
+                                    if (string.IsNullOrWhiteSpace(peNameEnTb.Text)) peNameEnTb.Text = peStemName;
+                                }
                             }
                             if (peUseFileIcon)
                             {
@@ -5613,7 +5765,7 @@ ${progInitLines}
                     Text = IsKorean ? "? 스위치 참조" : "? Flags Ref"
                 };
                 TextBox peArgsTb;
-                var peArgsWell = CreateStyledInputWell(288, 392, 248, 38, editProg.SilentArgs ?? "", new Font("Consolas", 9.2f), out peArgsTb);
+                var peArgsWell = CreateStyledInputWell(288, 392, 248, 38, peWorkProg.SilentArgs ?? "", new Font("Consolas", 9.2f), out peArgsTb);
                 peArgsTip.SetToolTip(
                     peArgsRefBtn,
                     IsKorean
@@ -5693,11 +5845,11 @@ ${progInitLines}
 
                 var peDescKoLbl = new Label { Left = 24, Top = 474, Width = 248, Height = 18, Text = IsKorean ? "설명 (한글)" : "Description (Korean)", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
                 TextBox peDescKoTb;
-                var peDescKoWell = CreateStyledInputWell(24, 496, 248, 38, editProg.DescriptionKo ?? "", Font, out peDescKoTb);
+                var peDescKoWell = CreateStyledInputWell(24, 496, 248, 38, peWorkProg.DescriptionKo ?? "", Font, out peDescKoTb);
 
                 var peDescEnLbl = new Label { Left = 288, Top = 474, Width = 248, Height = 18, Text = IsKorean ? "설명 (영문)" : "Description (English)", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
                 TextBox peDescEnTb;
-                var peDescEnWell = CreateStyledInputWell(288, 496, 248, 38, editProg.DescriptionEn ?? "", Font, out peDescEnTb);
+                var peDescEnWell = CreateStyledInputWell(288, 496, 248, 38, peWorkProg.DescriptionEn ?? "", Font, out peDescEnTb);
 
                 var peCheckBox = new CheckBox
                 {
@@ -5705,7 +5857,7 @@ ${progInitLines}
                     Top = 552,
                     Width = 280,
                     Height = 24,
-                    Checked = editProg.Checked,
+                    Checked = peWorkProg.Checked,
                     Cursor = Cursors.Hand,
                     BackColor = Palette.Surface,
                     ForeColor = Palette.FgPrimary,
@@ -5778,27 +5930,32 @@ ${progInitLines}
                 if (peShouldSave)
                 {
                     var peSelCat = peCatCombo.SelectedItem as CategoryComboChoice;
-                    if (peSelCat != null) editProg.CategoryId = peSelCat.Id;
-                    editProg.Emoji = string.IsNullOrWhiteSpace(peCurrentEmoji) ? "\\u2699\\ufe0f" : peCurrentEmoji.Trim();
-                    editProg.UseFileIcon = peUseFileIcon;
-                    editProg.IsAutoScanned = false;
-                    editProg.NameKo = peNameKoTb.Text.Trim();
-                    editProg.NameEn = string.IsNullOrWhiteSpace(peNameEnTb.Text) ? editProg.NameKo : peNameEnTb.Text.Trim();
-                    editProg.ExeName = NormalizeRelPath(peExeTb.Text);
-                    editProg.SilentArgs = (peArgsTb.Text ?? "").Trim();
-                    editProg.DescriptionKo = (peDescKoTb.Text ?? "").Trim();
-                    editProg.DescriptionEn = (peDescEnTb.Text ?? "").Trim();
-                    editProg.Checked = peCheckBox.Checked;
+                    if (peSelCat != null) peWorkProg.CategoryId = peSelCat.Id;
+                    peWorkProg.Emoji = string.IsNullOrWhiteSpace(peCurrentEmoji) ? "\\u2699\\ufe0f" : peCurrentEmoji.Trim();
+                    peWorkProg.UseFileIcon = peUseFileIcon;
+                    peWorkProg.IsAutoScanned = false;
+                    peWorkProg.NameKo = peNameKoTb.Text.Trim();
+                    peWorkProg.NameEn = string.IsNullOrWhiteSpace(peNameEnTb.Text) ? peWorkProg.NameKo : peNameEnTb.Text.Trim();
+                    peWorkProg.ExeName = NormalizeRelPath(peExeTb.Text);
+                    peWorkProg.SilentArgs = (peArgsTb.Text ?? "").Trim();
+                    peWorkProg.DescriptionKo = (peDescKoTb.Text ?? "").Trim();
+                    peWorkProg.DescriptionEn = (peDescEnTb.Text ?? "").Trim();
+                    peWorkProg.Checked = peCheckBox.Checked;
 
+                    if (peIsNew) Programs.Add(peWorkProg);
                     RefreshResolvedPathsCache();
                     SaveCatalog();
                     RefreshCategories();
                     RefreshGrid();
                     if (StatusLabel != null)
                     {
-                        StatusLabel.Text = IsKorean
-                            ? string.Format("'{0}' 프로그램 설정이 저장되었습니다.", editProg.NameKo)
-                            : string.Format("Saved '{0}'.", editProg.NameEn);
+                        StatusLabel.Text = peIsNew
+                            ? (IsKorean
+                                ? string.Format("'{0}' 프로그램이 추가되었습니다.", peWorkProg.NameKo)
+                                : string.Format("Added '{0}'.", peWorkProg.NameEn))
+                            : (IsKorean
+                                ? string.Format("'{0}' 프로그램 설정이 저장되었습니다.", peWorkProg.NameKo)
+                                : string.Format("Saved '{0}'.", peWorkProg.NameEn));
                     }
                 }
             }

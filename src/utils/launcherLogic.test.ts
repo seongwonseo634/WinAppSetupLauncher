@@ -470,6 +470,12 @@ test('Windows .EXE generator and ZIP archive builder produce valid outputs', () 
   assert.ok(cs.includes('isExeResolved'));
   assert.ok(!cs.includes('AddFolderBtn'));
   assert.ok(!cs.includes('AddProgBtn'));
+  assert.ok(cs.includes('AddCategoryBtn'));
+  assert.ok(cs.includes('AddProgramBtn'));
+  assert.ok(cs.includes('서브폴더 추가'));
+  assert.ok(cs.includes('+ 프로그램 추가'));
+  assert.ok(cs.includes('ShowCategoryEditDialog(null)'));
+  assert.ok(cs.includes('ShowProgramEditDialog(null)'));
   assert.ok(cs.includes('ShowCategoryEditDialog'));
   assert.ok(cs.includes('ShowProgramEditDialog'));
   assert.ok(cs.includes('ShowStyledConfirmDialog'));
