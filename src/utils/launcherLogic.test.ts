@@ -30,6 +30,7 @@ import {
 } from './launcherLogic';
 import { EMOJI_PNG_BASE64 } from '../data/emojiSprites';
 import { SILENT_SWITCH_PRESETS } from '../data/silentSwitches';
+import { UI_COPY } from '../data/i18n';
 import {
   generateBuildExeBatch,
   generateLauncherConfigJson,
@@ -516,6 +517,13 @@ test('Windows .EXE generator and ZIP archive builder produce valid outputs', () 
   assert.ok(cs.includes('new ToolTip()'));
   assert.ok(cs.includes('/VERYSILENT /NORESTART'));
   assert.ok(cs.includes('/qn /norestart'));
+  assert.ok(cs.includes('DIE(Detect It Easy)'));
+  assert.ok(!cs.includes('CMD에서'));
+  assert.ok(!cs.includes('in CMD to check'));
+  assert.ok(UI_COPY.ko.switchRefHint.includes('DIE(Detect It Easy)'));
+  assert.ok(UI_COPY.en.switchRefHint.includes('DIE (Detect It Easy)'));
+  assert.ok(!UI_COPY.ko.switchRefHint.includes('CMD'));
+  assert.ok(!UI_COPY.en.switchRefHint.includes('Command Prompt'));
   assert.ok(cs.includes('primaryResolvedById'));
   assert.ok(cs.includes('autoTopSub'));
   assert.ok(!cs.includes('idKw.Contains(idTokLeaf)'));

@@ -6171,15 +6171,15 @@ ${progInitLines}
                 var srTipLbl = new Label
                 {
                     Left = 22,
-                    Top = 474,
-                    Width = 416,
-                    Height = 20,
+                    Top = 468,
+                    Width = 442,
+                    Height = 36,
                     BackColor = Palette.Surface,
                     ForeColor = Palette.AccentBlue,
                     Font = SubUiFont,
                     Text = IsKorean
-                        ? "팁: CMD에서 '설치파일.exe /?' 를 실행하면 지원 스위치를 직접 확인할 수 있습니다."
-                        : "Tip: Run 'installer.exe /?' in CMD to check supported flags."
+                        ? "팁: DIE(Detect It Easy) 프로그램으로 .exe를 확인하면 실행 없이 NSIS·Inno Setup 등 설치기 종류를 바로 구분할 수 있습니다."
+                        : "Tip: Inspect .exe files with DIE (Detect It Easy) to identify NSIS, Inno Setup, etc. without running them."
                 };
                 var srCloseBtn = new EmbossedButton
                 {

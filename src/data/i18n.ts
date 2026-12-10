@@ -378,7 +378,8 @@ export const UI_COPY: Record<
       'Inno Setup, Nullsoft(NSIS), MSI 등 설치기 형식별 대표 스위치를 확인하고 클릭 한 번으로 바로 적용하세요.',
     switchRefApplyBtn: '적용',
     switchRefAppliedBadge: '적용됨',
-    switchRefHint: '팁: CMD에서 "설치파일.exe /?"를 실행하면 지원 스위치를 확인할 수 있습니다.',
+    switchRefHint:
+      '팁: DIE(Detect It Easy) 프로그램으로 .exe를 확인하면 실행 없이 NSIS·Inno Setup 등 설치기 종류를 바로 구분할 수 있습니다.',
   },
   en: {
     appTitle: 'WinAppSetup',
@@ -611,6 +612,7 @@ export const UI_COPY: Record<
       'Browse common unattended switches for Inno Setup, Nullsoft (NSIS), MSI, and more — click any row to apply.',
     switchRefApplyBtn: 'Apply',
     switchRefAppliedBadge: 'Applied',
-    switchRefHint: 'Tip: Run "installer.exe /?" in Command Prompt to inspect supported switches.',
+    switchRefHint:
+      'Tip: Inspect .exe files with DIE (Detect It Easy) to identify NSIS, Inno Setup, etc. without running them.',
   },
 };
