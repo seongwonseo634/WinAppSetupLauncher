@@ -145,6 +145,18 @@ export const UI_COPY: Record<
     switchRefApplyBtn: string;
     switchRefAppliedBadge: string;
     switchRefHint: string;
+    testRunBtn: string;
+    testRunPreviewBtn: string;
+    testRunModalTitle: string;
+    testRunModalSubtitle: string;
+    testRunLogHeading: string;
+    testRunDoneBadge: string;
+    testRunNoteDryRun: string;
+    copyLogBtn: string;
+    copiedLogBtn: string;
+    extractExeIconBtn: string;
+    extractExeIconEmpty: string;
+    restoreEmojiBtn: string;
   }
 > = {
   ko: {
@@ -380,6 +392,20 @@ export const UI_COPY: Record<
     switchRefAppliedBadge: '적용됨',
     switchRefHint:
       '팁: DIE(Detect It Easy) 프로그램으로 .exe를 확인하면 실행 없이 NSIS·Inno Setup 등 설치기 종류를 바로 구분할 수 있습니다.',
+    testRunBtn: '테스트 실행',
+    testRunPreviewBtn: '테스트 실행 (로그)',
+    testRunModalTitle: '테스트 실행 로그 미리보기',
+    testRunModalSubtitle:
+      '실제 설치 파일을 실행하지 않고 명령줄·매개변수·설치 지연 구성을 검증합니다.',
+    testRunLogHeading: '실행 로그 미리보기 (Dry-Run)',
+    testRunDoneBadge: '검증 완료',
+    testRunNoteDryRun:
+      '테스트 실행 모드(Dry-Run)입니다. 시스템 변경 없이 실제 전달될 실행 명령과 무인 자동 설치 매개변수의 유효성을 미리 확인합니다.',
+    copyLogBtn: '로그 복사',
+    copiedLogBtn: '복사됨',
+    extractExeIconBtn: '.EXE 아이콘 추출',
+    extractExeIconEmpty: '이 파일에서 추출 가능한 .EXE 아이콘을 찾지 못했습니다.',
+    restoreEmojiBtn: '이모지 사용',
   },
   en: {
     appTitle: 'WinAppSetup',
@@ -614,5 +640,19 @@ export const UI_COPY: Record<
     switchRefAppliedBadge: 'Applied',
     switchRefHint:
       'Tip: Inspect .exe files with DIE (Detect It Easy) to identify NSIS, Inno Setup, etc. without running them.',
+    testRunBtn: 'Test Run',
+    testRunPreviewBtn: 'Test Run (Log)',
+    testRunModalTitle: 'Test Execution Log Preview',
+    testRunModalSubtitle:
+      'Simulates execution order and validates silent flags without modifying your system.',
+    testRunLogHeading: 'Execution Log Preview (Dry-Run)',
+    testRunDoneBadge: 'Verified',
+    testRunNoteDryRun:
+      'Dry-Run Test Mode: verifies the exact command lines, silent switches, and delay sequence without launching any installers.',
+    copyLogBtn: 'Copy Log',
+    copiedLogBtn: 'Copied',
+    extractExeIconBtn: 'Extract .EXE Icon',
+    extractExeIconEmpty: 'No embedded .EXE icon was found in the selected file.',
+    restoreEmojiBtn: 'Use Emoji',
   },
 };

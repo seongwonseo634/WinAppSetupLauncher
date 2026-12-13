@@ -15,8 +15,10 @@ import {
   Search,
   Square,
   Sun,
+  Terminal,
   Trash2,
 } from 'lucide-react';
+import { extractIconFromFile } from './utils/peIconExtractor';
 import { DEFAULT_LAUNCHER_CONFIG } from './data/defaultCatalog';
 import { UI_COPY } from './data/i18n';
 import type {
@@ -74,6 +76,7 @@ interface DirectoryHandleLike {
   name: string;
   kind: 'file' | 'directory';
   entries?: () => AsyncIterable<[string, DirectoryHandleLike]>;
+  getFile?: () => Promise<File>;
 }
 
 function loadInitialConfig(): LauncherConfig {
@@ -154,12 +157,14 @@ export default function App() {
   const [installModal, setInstallModal] = useState<{
     open: boolean;
     single: boolean;
+    dryRun: boolean;
     queue: InstallQueueItem[];
     isRunning: boolean;
     delayRemainingSec: number | null;
   }>({
     open: false,
     single: false,
+    dryRun: false,
     queue: [],
     isRunning: false,
     delayRemainingSec: null,
@@ -181,7 +186,8 @@ export default function App() {
   const lastQueueProgramsRef = useRef<{
     programs: ProgramItem[];
     single: boolean;
-  }>({ programs: [], single: false });
+    dryRun: boolean;
+  }>({ programs: [], single: false, dryRun: false });
 
   const t = UI_COPY[lang];
 
@@ -270,13 +276,21 @@ export default function App() {
     setInstallDelaySeconds(clamped);
   };
 
-  const startQueueRunner = (programsToRun: ProgramItem[], isSingle: boolean) => {
+  const startQueueRunner = (
+    programsToRun: ProgramItem[],
+    isSingle: boolean,
+    isDryRun = false
+  ) => {
     if (programsToRun.length === 0) return;
     if (runnerTimerRef.current) {
       window.clearTimeout(runnerTimerRef.current);
     }
 
-    lastQueueProgramsRef.current = { programs: programsToRun, single: isSingle };
+    lastQueueProgramsRef.current = {
+      programs: programsToRun,
+      single: isSingle,
+      dryRun: isDryRun,
+    };
 
     const initialQueue = buildInstallQueue(
       config.rootFolder,
@@ -288,6 +302,7 @@ export default function App() {
     setInstallModal({
       open: true,
       single: isSingle,
+      dryRun: isDryRun,
       queue: initialQueue,
       isRunning: true,
       delayRemainingSec: null,
@@ -298,7 +313,7 @@ export default function App() {
       nextIndex: number
     ) => {
       const capped = Math.min(remainingSec, installDelayRef.current);
-      if (capped <= 0) {
+      if (capped <= 0 || isDryRun) {
         setInstallModal((prev) => ({ ...prev, delayRemainingSec: null }));
         stepInstall(nextIndex);
         return;
@@ -328,6 +343,24 @@ export default function App() {
           ),
         }));
       };
+
+      if (isDryRun) {
+        updateActiveItemProgress(55);
+        runnerTimerRef.current = window.setTimeout(() => {
+          setInstallModal((prev) => ({
+            ...prev,
+            queue: prev.queue.map((item, idx) =>
+              idx === index
+                ? { ...item, status: 'completed', progress: 100 }
+                : item
+            ),
+          }));
+          runnerTimerRef.current = window.setTimeout(() => {
+            stepInstall(index + 1);
+          }, 90);
+        }, 100);
+        return;
+      }
 
       updateActiveItemProgress(20);
 
@@ -384,16 +417,28 @@ export default function App() {
       dirHandle: DirectoryHandleLike,
       prefix: string,
       depth: number,
-      outList: string[]
+      outList: Array<{ rel: string; handle: DirectoryHandleLike }>
     ): Promise<void> => {
       if (!dirHandle.entries || depth > 3) return;
       for await (const [entryName, entryHandle] of dirHandle.entries()) {
         const rel = prefix ? `${prefix}\\${entryName}` : entryName;
         if (entryHandle.kind === 'file' && EXECUTABLE_EXT_REGEX.test(entryName)) {
-          outList.push(rel);
+          outList.push({ rel, handle: entryHandle });
         } else if (entryHandle.kind === 'directory' && depth < 3) {
           await collectRelExecutables(entryHandle, rel, depth + 1, outList);
         }
+      }
+    };
+
+    const tryExtractHandleIcon = async (
+      fileHandle: DirectoryHandleLike | undefined
+    ): Promise<string | undefined> => {
+      if (!fileHandle?.getFile) return undefined;
+      try {
+        const file = await fileHandle.getFile();
+        return (await extractIconFromFile(file)) ?? undefined;
+      } catch {
+        return undefined;
       }
     };
 
@@ -408,20 +453,33 @@ export default function App() {
                 itemHandle.kind === 'file' &&
                 EXECUTABLE_EXT_REGEX.test(itemName)
               ) {
-                scanned.push({ folderName: subName, fileName: itemName });
+                const iconDataUrl = await tryExtractHandleIcon(itemHandle);
+                scanned.push({
+                  folderName: subName,
+                  fileName: itemName,
+                  iconDataUrl,
+                });
               } else if (itemHandle.kind === 'directory') {
-                const nestedCandidates: string[] = [];
+                const nestedCandidates: Array<{
+                  rel: string;
+                  handle: DirectoryHandleLike;
+                }> = [];
                 await collectRelExecutables(itemHandle, '', 0, nestedCandidates);
                 if (nestedCandidates.length > 0) {
                   const pickedRel = pickBestExecutableFromList(
-                    nestedCandidates,
+                    nestedCandidates.map((c) => c.rel),
                     extractProgramHints([itemName])
                   );
                   if (pickedRel) {
+                    const matchedHandle = nestedCandidates.find(
+                      (c) => c.rel === pickedRel
+                    )?.handle;
+                    const iconDataUrl = await tryExtractHandleIcon(matchedHandle);
                     scanned.push({
                       folderName: subName,
                       fileName: `${itemName}\\${pickedRel}`,
                       displayName: deriveScannedProgramName(itemName, pickedRel),
+                      iconDataUrl,
                     });
                   }
                 }
@@ -497,6 +555,8 @@ export default function App() {
     silentArgs: string;
     descriptionKo: string;
     descriptionEn: string;
+    useFileIcon?: boolean;
+    iconDataUrl?: string;
   }) => {
     if (programModalState.editing) {
       setConfig((prev) => ({
@@ -1145,7 +1205,15 @@ export default function App() {
                                       aria-hidden="true"
                                       className="emboss-btn w-8 h-8 rounded-lg inline-flex items-center justify-center text-base shrink-0 select-none transition-transform group-hover/row:scale-105 group-hover/row:border-sky-400"
                                     >
-                                      {prog.emoji || '⚙️'}
+                                      {prog.iconDataUrl && prog.useFileIcon !== false ? (
+                                        <img
+                                          src={prog.iconDataUrl}
+                                          alt=""
+                                          className="w-5 h-5 object-contain"
+                                        />
+                                      ) : (
+                                        prog.emoji || '⚙️'
+                                      )}
                                     </span>
                                     <div className="min-w-0">
                                       <div className="flex items-center gap-2">
@@ -1268,17 +1336,30 @@ export default function App() {
                         </span>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          startQueueRunner(selectedPrograms, false)
-                        }
-                        disabled={selectedPrograms.length === 0}
-                        className="emboss-btn-primary inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap tabular-nums"
-                      >
-                        <Play className="w-4 h-4" aria-hidden="true" />
-                        {t.installSelectedBtn} ({selectedPrograms.length})
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            startQueueRunner(selectedPrograms, false, true)
+                          }
+                          disabled={selectedPrograms.length === 0}
+                          className="emboss-btn-emerald inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-lg disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap tabular-nums"
+                        >
+                          <Terminal className="w-4 h-4" aria-hidden="true" />
+                          {t.testRunPreviewBtn}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            startQueueRunner(selectedPrograms, false, false)
+                          }
+                          disabled={selectedPrograms.length === 0}
+                          className="emboss-btn-primary inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap tabular-nums"
+                        >
+                          <Play className="w-4 h-4" aria-hidden="true" />
+                          {t.installSelectedBtn} ({selectedPrograms.length})
+                        </button>
+                      </div>
                     </div>
                   </div>
                 )}
@@ -1344,6 +1425,8 @@ export default function App() {
       {programModalState.open && (
         <ProgramModal
           lang={lang}
+          rootFolder={config.rootFolder}
+          useSilentArgs={useSilentArgs}
           categories={categories}
           defaultCategoryId={programModalState.defaultCategoryId}
           initialProgram={programModalState.editing}
@@ -1362,15 +1445,21 @@ export default function App() {
         <InstallRunnerModal
           lang={lang}
           isSingleLaunch={installModal.single}
+          isDryRun={installModal.dryRun}
+          useSilentArgs={useSilentArgs}
+          rootFolder={config.rootFolder}
           queue={installModal.queue}
           isRunning={installModal.isRunning}
           installDelaySeconds={installDelaySeconds}
           delayRemainingSec={installModal.delayRemainingSec}
           onChangeInstallDelay={handleChangeInstallDelay}
           onRerunQueue={() => {
-            const { programs: lastProgs, single: wasSingle } =
-              lastQueueProgramsRef.current;
-            startQueueRunner(lastProgs, wasSingle);
+            const {
+              programs: lastProgs,
+              single: wasSingle,
+              dryRun: wasDryRun,
+            } = lastQueueProgramsRef.current;
+            startQueueRunner(lastProgs, wasSingle, wasDryRun);
           }}
           onGoToBuild={() => {
             if (runnerTimerRef.current) {
@@ -1379,6 +1468,7 @@ export default function App() {
             setInstallModal((prev) => ({
               ...prev,
               open: false,
+              dryRun: false,
               isRunning: false,
               delayRemainingSec: null,
             }));
@@ -1391,6 +1481,7 @@ export default function App() {
             setInstallModal((prev) => ({
               ...prev,
               open: false,
+              dryRun: false,
               isRunning: false,
               delayRemainingSec: null,
             }));

@@ -123,7 +123,7 @@ export function generateWinFormsCSharpCode(
   const progInitLines = config.programs
     .map(
       (p) =>
-        `            Programs.Add(new ProgramDef { Id = "${escapeCSharp(p.id)}", CategoryId = "${escapeCSharp(p.categoryId)}", Emoji = "${escapeCSharp(p.emoji || '⚙️')}", NameKo = "${escapeCSharp(p.nameKo)}", NameEn = "${escapeCSharp(p.nameEn)}", ExeName = "${escapeCSharp(p.exeName)}", SilentArgs = "${escapeCSharp(p.silentArgs)}", DescriptionKo = "${escapeCSharp(p.descriptionKo)}", DescriptionEn = "${escapeCSharp(p.descriptionEn)}", Checked = ${p.checked ? 'true' : 'false'}, UseFileIcon = ${p.useFileIcon ? 'true' : 'false'}, IsAutoScanned = ${p.isAutoScanned ? 'true' : 'false'} });`
+        `            Programs.Add(new ProgramDef { Id = "${escapeCSharp(p.id)}", CategoryId = "${escapeCSharp(p.categoryId)}", Emoji = "${escapeCSharp(p.emoji || '⚙️')}", NameKo = "${escapeCSharp(p.nameKo)}", NameEn = "${escapeCSharp(p.nameEn)}", ExeName = "${escapeCSharp(p.exeName)}", SilentArgs = "${escapeCSharp(p.silentArgs)}", DescriptionKo = "${escapeCSharp(p.descriptionKo)}", DescriptionEn = "${escapeCSharp(p.descriptionEn)}", Checked = ${p.checked ? 'true' : 'false'}, UseFileIcon = ${p.useFileIcon ? 'true' : 'false'}, IsAutoScanned = ${p.isAutoScanned ? 'true' : 'false'}, PreferEmojiOnly = ${p.useFileIcon === false ? 'true' : 'false'} });`
     )
     .join('\r\n');
 
@@ -175,6 +175,7 @@ namespace WinAppSetupLauncher
         public bool Checked { get; set; }
         public bool UseFileIcon { get; set; }
         public bool IsAutoScanned { get; set; }
+        public bool PreferEmojiOnly { get; set; }
     }
 
     public class ConfigPayload
@@ -1288,6 +1289,7 @@ ${emojiInitLines}
         public ProgramDef Program { get; set; }
         public string ResolvedPath { get; set; }
         public string SilentArgs { get; set; }
+        public bool UseSilentMode { get; set; }
         public string DisplayName { get; set; }
         public string CommandLine { get; set; }
         public string Emoji { get; set; }
@@ -1302,6 +1304,7 @@ ${emojiInitLines}
         private readonly ThemePalette DlgPalette;
         private readonly bool DlgIsKorean;
         private readonly bool IsSingleLaunch;
+        private readonly bool IsDryRun;
         private readonly int DelaySeconds;
 
         private readonly Font DlgEmojiFont = new Font("Segoe UI Emoji", 12.5f, FontStyle.Regular);
@@ -1319,19 +1322,27 @@ ${emojiInitLines}
         private EmbossedProgressBar OverallBar;
         private Label DelayStatusLabel;
         private Panel EntriesHostPanel;
+        private Panel LogHostPanel;
+        private EmbossedPanel LogCard;
+        private Label LogCaptionLabel;
+        private TextBox LogPreviewBox;
         private Panel DlgFooterPanel;
         private Label DlgFooterSummaryLabel;
+        private EmbossedButton ToggleLogBtn;
+        private EmbossedButton CopyLogBtn;
         private EmbossedButton CloseDlgBtn;
         private System.Windows.Forms.Timer RunnerPulseTimer;
 
         private readonly List<EmbossedPanel> RowCards = new List<EmbossedPanel>();
         private readonly List<EmbossedProgressBar> RowBars = new List<EmbossedProgressBar>();
         private readonly List<Label> RowBadgeLabels = new List<Label>();
+        private readonly StringBuilder LogLinesBuffer = new StringBuilder();
         private int ActiveQueueIdx = -1;
         private int PulseTickCounter = 0;
         private bool IsClosingRequested = false;
 
         public int InstalledCount { get; private set; }
+        public int WarnCount { get; private set; }
         public List<string> MissingNames { get; private set; }
 
         public InstallRunnerDialog(
@@ -1340,20 +1351,42 @@ ${emojiInitLines}
             bool isKorean,
             bool isSingleLaunch,
             int delaySeconds)
+            : this(entries, palette, isKorean, isSingleLaunch, delaySeconds, false)
+        {
+        }
+
+        public InstallRunnerDialog(
+            List<InstallQueueEntry> entries,
+            ThemePalette palette,
+            bool isKorean,
+            bool isSingleLaunch,
+            int delaySeconds,
+            bool isDryRun)
         {
             Entries = entries ?? new List<InstallQueueEntry>();
             DlgPalette = palette;
             DlgIsKorean = isKorean;
             IsSingleLaunch = isSingleLaunch;
+            IsDryRun = isDryRun;
             DelaySeconds = Math.Max(0, delaySeconds);
             MissingNames = new List<string>();
 
-            Text = isSingleLaunch
-                ? (isKorean ? "WinAppSetup - 설치 파일 직접 실행" : "WinAppSetup - Single Installer Launch")
-                : (isKorean ? "WinAppSetup - 일괄 설치 실행" : "WinAppSetup - Batch Installer Runner");
-            int targetH = isSingleLaunch ? 348 : Math.Min(600, Math.Max(420, 290 + Entries.Count * 82));
-            Size = new Size(700, targetH);
-            MinimumSize = new Size(580, 320);
+            if (IsDryRun)
+            {
+                Text = isKorean ? "WinAppSetup - 테스트 실행 (로그 미리보기)" : "WinAppSetup - Test Run (Log Preview)";
+            }
+            else
+            {
+                Text = isSingleLaunch
+                    ? (isKorean ? "WinAppSetup - 설치 파일 직접 실행" : "WinAppSetup - Single Installer Launch")
+                    : (isKorean ? "WinAppSetup - 일괄 설치 실행" : "WinAppSetup - Batch Installer Runner");
+            }
+            int baseH = IsDryRun ? 540 : (isSingleLaunch ? 348 : 290);
+            int targetH = IsDryRun
+                ? Math.Min(700, Math.Max(540, 440 + Math.Min(Entries.Count, 3) * 82))
+                : (isSingleLaunch ? 348 : Math.Min(600, Math.Max(420, baseH + Entries.Count * 82)));
+            Size = new Size(740, targetH);
+            MinimumSize = new Size(620, IsDryRun ? 480 : 320);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -1381,6 +1414,18 @@ ${emojiInitLines}
             };
         }
 
+        private void AppendRunLog(string lineText)
+        {
+            if (string.IsNullOrEmpty(lineText)) return;
+            LogLinesBuffer.AppendLine(lineText);
+            if (LogPreviewBox != null && !LogPreviewBox.IsDisposed)
+            {
+                LogPreviewBox.Text = LogLinesBuffer.ToString();
+                LogPreviewBox.SelectionStart = LogPreviewBox.TextLength;
+                LogPreviewBox.ScrollToCaret();
+            }
+        }
+
         private void BuildDialogUi()
         {
             DlgHeaderPanel = new Panel { Dock = DockStyle.Top, Height = 64, BackColor = DlgPalette.Header };
@@ -1388,7 +1433,7 @@ ${emojiInitLines}
             {
                 Rectangle dlgHdrTopRect = new Rectangle(0, 0, DlgHeaderPanel.ClientRectangle.Width, 3);
                 Rectangle dlgHdrGradRect = new Rectangle(-1, 0, Math.Max(10, DlgHeaderPanel.ClientRectangle.Width + 2), 3);
-                using (var dlgHdrGrad = new LinearGradientBrush(dlgHdrGradRect, DlgPalette.AccentBlue, DlgPalette.AccentEmerald, LinearGradientMode.Horizontal))
+                using (var dlgHdrGrad = new LinearGradientBrush(dlgHdrGradRect, IsDryRun ? DlgPalette.AccentViolet : DlgPalette.AccentBlue, DlgPalette.AccentEmerald, LinearGradientMode.Horizontal))
                 {
                     dlgHdrGrad.WrapMode = WrapMode.TileFlipXY;
                     e.Graphics.FillRectangle(dlgHdrGrad, dlgHdrTopRect);
@@ -1404,9 +1449,11 @@ ${emojiInitLines}
                 }
                 else
                 {
-                    string dlgHeroEm = IsSingleLaunch
-                        ? (Entries.Count > 0 && !string.IsNullOrEmpty(Entries[0].Emoji) ? Entries[0].Emoji : "\\u2699\\ufe0f")
-                        : "\\ud83d\\udce6";
+                    string dlgHeroEm = IsDryRun
+                        ? "\\ud83e\\uddea"
+                        : (IsSingleLaunch
+                            ? (Entries.Count > 0 && !string.IsNullOrEmpty(Entries[0].Emoji) ? Entries[0].Emoji : "\\u2699\\ufe0f")
+                            : "\\ud83d\\udce6");
                     ColorEmojiStore.DrawEmoji(e.Graphics, dlgHeroEm, dlgHeroEmojiRect, DlgEmojiFont, DlgPalette.AccentBlue);
                 }
             };
@@ -1415,27 +1462,33 @@ ${emojiInitLines}
             {
                 Left = 52,
                 Top = 12,
-                Width = 600,
+                Width = 640,
                 Height = 22,
                 Font = DlgTitleFont,
                 BackColor = DlgPalette.Header,
                 ForeColor = DlgPalette.FgPrimary,
-                Text = IsSingleLaunch
-                    ? (DlgIsKorean ? "설치 파일 직접 실행" : "Single Installer Launch")
-                    : (DlgIsKorean ? "일괄 설치 실행" : "Batch Installer Runner")
+                Text = IsDryRun
+                    ? (DlgIsKorean ? "테스트 실행 · 무인 설치 로그 미리보기 (Dry-Run)" : "Test Run · Silent Switch Log Preview (Dry-Run)")
+                    : (IsSingleLaunch
+                        ? (DlgIsKorean ? "설치 파일 직접 실행" : "Single Installer Launch")
+                        : (DlgIsKorean ? "일괄 설치 실행" : "Batch Installer Runner"))
             };
             DlgHeaderSub = new Label
             {
                 Left = 52,
                 Top = 36,
-                Width = 600,
+                Width = 640,
                 Height = 18,
                 Font = DlgSmallBoldFont,
                 BackColor = DlgPalette.Header,
                 ForeColor = DlgPalette.FgSecondary,
-                Text = DlgIsKorean
-                    ? string.Format("총 {0}개 프로그램 실행 상태 및 설치 진행률", Entries.Count)
-                    : string.Format("Running {0} installer(s) and tracking live progress", Entries.Count)
+                Text = IsDryRun
+                    ? (DlgIsKorean
+                        ? string.Format("실제 설치를 실행하지 않고 {0}개 항목의 명령줄·설치기 엔진·무인 스위치를 사전 검증합니다.", Entries.Count)
+                        : string.Format("Inspecting {0} item(s): command lines, installer engines, and silent flags without executing.", Entries.Count))
+                    : (DlgIsKorean
+                        ? string.Format("총 {0}개 프로그램 실행 상태 및 설치 진행률", Entries.Count)
+                        : string.Format("Running {0} installer(s) and tracking live progress", Entries.Count))
             };
             DlgHeaderPanel.Controls.AddRange(new Control[] { DlgHeaderTitle, DlgHeaderSub });
 
@@ -1445,7 +1498,7 @@ ${emojiInitLines}
                 Dock = DockStyle.Fill,
                 Palette = DlgPalette,
                 ZoneColor = DlgPalette.Surface,
-                AccentStart = DlgPalette.AccentBlue,
+                AccentStart = IsDryRun ? DlgPalette.AccentViolet : DlgPalette.AccentBlue,
                 AccentEnd = DlgPalette.AccentEmerald,
                 Radius = 11
             };
@@ -1453,18 +1506,20 @@ ${emojiInitLines}
             {
                 Left = 14,
                 Top = 11,
-                Width = 280,
+                Width = 300,
                 Height = 18,
                 Font = DlgSmallBoldFont,
                 BackColor = DlgPalette.Surface,
                 ForeColor = DlgPalette.FgPrimary,
-                Text = DlgIsKorean ? "프로그램 설치 진행률" : "Installation Progress"
+                Text = IsDryRun
+                    ? (DlgIsKorean ? "매개변수 테스트 시뮬레이션 진행률" : "Dry-Run Simulation Progress")
+                    : (DlgIsKorean ? "프로그램 설치 진행률" : "Installation Progress")
             };
             OverallValueLabel = new Label
             {
-                Left = 410,
+                Left = 440,
                 Top = 11,
-                Width = 228,
+                Width = 238,
                 Height = 18,
                 TextAlign = ContentAlignment.MiddleRight,
                 Font = DlgSmallBoldFont,
@@ -1476,7 +1531,7 @@ ${emojiInitLines}
             {
                 Left = 14,
                 Top = 34,
-                Width = 624,
+                Width = 664,
                 Height = 13,
                 Radius = 5,
                 Maximum = 100,
@@ -1487,12 +1542,14 @@ ${emojiInitLines}
             {
                 Left = 14,
                 Top = 53,
-                Width = 624,
+                Width = 664,
                 Height = 18,
                 Font = DlgSmallBoldFont,
                 BackColor = DlgPalette.Surface,
                 ForeColor = DlgPalette.AccentAmber,
-                Text = DlgIsKorean ? "실행 준비 중..." : "Preparing installer queue..."
+                Text = IsDryRun
+                    ? (DlgIsKorean ? "테스트 로그 시뮬레이션 준비 중..." : "Preparing dry-run log simulation...")
+                    : (DlgIsKorean ? "실행 준비 중..." : "Preparing installer queue...")
             };
             OverallCard.Controls.AddRange(new Control[] { OverallCaptionLabel, OverallValueLabel, OverallBar, DelayStatusLabel });
             overallHost.Controls.Add(OverallCard);
@@ -1506,7 +1563,7 @@ ${emojiInitLines}
             };
 
             int cardY = 4;
-            int cardW = 636;
+            int cardW = 676;
             for (int rowIdx = 0; rowIdx < Entries.Count; rowIdx++)
             {
                 InstallQueueEntry entryItem = Entries[rowIdx];
@@ -1539,7 +1596,7 @@ ${emojiInitLines}
                 {
                     Left = 58,
                     Top = 10,
-                    Width = 390,
+                    Width = 420,
                     Height = 20,
                     Font = DlgRowTitleFont,
                     BackColor = DlgPalette.Surface,
@@ -1550,7 +1607,7 @@ ${emojiInitLines}
                 {
                     Left = 58,
                     Top = 31,
-                    Width = 440,
+                    Width = 470,
                     Height = 17,
                     Font = DlgMonoFont,
                     BackColor = DlgPalette.Surface,
@@ -1559,9 +1616,9 @@ ${emojiInitLines}
                 };
                 var rowBadgeLbl = new Label
                 {
-                    Left = 468,
+                    Left = 496,
                     Top = 11,
-                    Width = 152,
+                    Width = 164,
                     Height = 20,
                     TextAlign = ContentAlignment.MiddleRight,
                     Font = DlgSmallBoldFont,
@@ -1589,6 +1646,53 @@ ${emojiInitLines}
                 cardY += 84;
             }
 
+            LogHostPanel = new Panel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 204,
+                Padding = new Padding(16, 4, 16, 10),
+                BackColor = DlgPalette.Canvas,
+                Visible = IsDryRun
+            };
+            LogCard = new EmbossedPanel
+            {
+                Dock = DockStyle.Fill,
+                Palette = DlgPalette,
+                ZoneColor = Color.FromArgb(15, 23, 42),
+                CustomBorder = DlgPalette.Border,
+                Radius = 10
+            };
+            LogCaptionLabel = new Label
+            {
+                Left = 12,
+                Top = 8,
+                Width = 650,
+                Height = 18,
+                Font = DlgSmallBoldFont,
+                BackColor = Color.FromArgb(15, 23, 42),
+                ForeColor = Color.FromArgb(125, 211, 252),
+                Text = IsDryRun
+                    ? (DlgIsKorean ? "테스트 실행 로그 미리보기 (실제 설치 파일은 실행되지 않음)" : "Test Execution Log Preview (No files executed)")
+                    : (DlgIsKorean ? "실행 명령 로그" : "Execution Command Log")
+            };
+            LogPreviewBox = new TextBox
+            {
+                Left = 12,
+                Top = 30,
+                Width = 668,
+                Height = 148,
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Both,
+                WordWrap = false,
+                BorderStyle = BorderStyle.None,
+                BackColor = Color.FromArgb(15, 23, 42),
+                ForeColor = Color.FromArgb(226, 232, 240),
+                Font = DlgMonoFont
+            };
+            LogCard.Controls.AddRange(new Control[] { LogCaptionLabel, LogPreviewBox });
+            LogHostPanel.Controls.Add(LogCard);
+
             DlgFooterPanel = new Panel { Dock = DockStyle.Bottom, Height = 56, BackColor = DlgPalette.Header };
             DlgFooterPanel.Paint += (s, e) =>
             {
@@ -1601,16 +1705,66 @@ ${emojiInitLines}
             {
                 Left = 18,
                 Top = 18,
-                Width = 490,
+                Width = 350,
                 Height = 20,
                 Font = DlgSmallBoldFont,
                 BackColor = DlgPalette.Header,
                 ForeColor = DlgPalette.FgSecondary,
-                Text = DlgIsKorean ? "설치가 완료되면 자동으로 상태가 갱신됩니다." : "Status updates automatically as installers run."
+                Text = IsDryRun
+                    ? (DlgIsKorean ? "테스트 실행 중에는 실제 설치가 진행되지 않습니다." : "Dry-run mode does not launch installers.")
+                    : (DlgIsKorean ? "설치가 완료되면 자동으로 상태가 갱신됩니다." : "Status updates automatically as installers run.")
+            };
+            ToggleLogBtn = new EmbossedButton
+            {
+                Left = 378,
+                Top = 11,
+                Width = 104,
+                Height = 34,
+                Radius = 8,
+                Variant = 0,
+                Font = DlgSmallBoldFont,
+                Palette = DlgPalette,
+                Text = LogHostPanel.Visible ? (DlgIsKorean ? "로그 숨기기" : "Hide Log") : (DlgIsKorean ? "로그 보기" : "Show Log")
+            };
+            ToggleLogBtn.Click += (s, e) =>
+            {
+                LogHostPanel.Visible = !LogHostPanel.Visible;
+                ToggleLogBtn.Text = LogHostPanel.Visible
+                    ? (DlgIsKorean ? "로그 숨기기" : "Hide Log")
+                    : (DlgIsKorean ? "로그 보기" : "Show Log");
+                if (LogHostPanel.Visible && Height < 480)
+                {
+                    Height = 520;
+                }
+            };
+            CopyLogBtn = new EmbossedButton
+            {
+                Left = 490,
+                Top = 11,
+                Width = 104,
+                Height = 34,
+                Radius = 8,
+                Variant = 0,
+                Font = DlgSmallBoldFont,
+                Palette = DlgPalette,
+                Text = DlgIsKorean ? "로그 복사" : "Copy Log"
+            };
+            CopyLogBtn.Click += (s, e) =>
+            {
+                try
+                {
+                    string copyTxt = LogLinesBuffer.ToString();
+                    if (!string.IsNullOrEmpty(copyTxt))
+                    {
+                        Clipboard.SetText(copyTxt);
+                        CopyLogBtn.Text = DlgIsKorean ? "복사 완료" : "Copied";
+                    }
+                }
+                catch { }
             };
             CloseDlgBtn = new EmbossedButton
             {
-                Left = 566,
+                Left = 602,
                 Top = 11,
                 Width = 102,
                 Height = 34,
@@ -1621,11 +1775,12 @@ ${emojiInitLines}
                 DialogResult = DialogResult.OK,
                 Text = DlgIsKorean ? "닫기" : "Close"
             };
-            DlgFooterPanel.Controls.AddRange(new Control[] { DlgFooterSummaryLabel, CloseDlgBtn });
+            DlgFooterPanel.Controls.AddRange(new Control[] { DlgFooterSummaryLabel, ToggleLogBtn, CopyLogBtn, CloseDlgBtn });
             AcceptButton = CloseDlgBtn;
             CancelButton = CloseDlgBtn;
 
             Controls.Add(EntriesHostPanel);
+            Controls.Add(LogHostPanel);
             Controls.Add(overallHost);
             Controls.Add(DlgFooterPanel);
             Controls.Add(DlgHeaderPanel);
@@ -1654,9 +1809,13 @@ ${emojiInitLines}
                     if (ActiveQueueIdx < RowBadgeLabels.Count)
                     {
                         Label activeBadge = RowBadgeLabels[ActiveQueueIdx];
-                        activeBadge.Text = DlgIsKorean
-                            ? string.Format("설치 중... {0}%", activeEntry.ProgressPercent)
-                            : string.Format("Running... {0}%", activeEntry.ProgressPercent);
+                        activeBadge.Text = IsDryRun
+                            ? (DlgIsKorean
+                                ? string.Format("검증 중... {0}%", activeEntry.ProgressPercent)
+                                : string.Format("Checking... {0}%", activeEntry.ProgressPercent))
+                            : (DlgIsKorean
+                                ? string.Format("설치 중... {0}%", activeEntry.ProgressPercent)
+                                : string.Format("Running... {0}%", activeEntry.ProgressPercent));
                     }
                     OverallBar.PulsePhase = PulseTickCounter * 4;
                     UpdateOverallProgressUi();
@@ -1696,6 +1855,14 @@ ${emojiInitLines}
         {
             if (RunnerPulseTimer != null) RunnerPulseTimer.Start();
 
+            AppendRunLog(string.Format(
+                "[{0}] mode={1} | count={2} | delay={3}s",
+                IsDryRun ? "DRY-RUN" : "EXEC-LOG",
+                IsDryRun ? "PREVIEW_ONLY" : "LIVE_INSTALL",
+                Entries.Count,
+                DelaySeconds
+            ));
+
             for (int qIdx = 0; qIdx < Entries.Count; qIdx++)
             {
                 if (IsClosingRequested) break;
@@ -1703,20 +1870,81 @@ ${emojiInitLines}
                 InstallQueueEntry qEntry = Entries[qIdx];
                 ActiveQueueIdx = qIdx;
                 qEntry.Status = "running";
-                qEntry.ProgressPercent = 20;
+                qEntry.ProgressPercent = 25;
 
-                RowCards[qIdx].CustomBorder = DlgPalette.AccentBlue;
+                RowCards[qIdx].CustomBorder = IsDryRun ? DlgPalette.AccentViolet : DlgPalette.AccentBlue;
                 RowCards[qIdx].Invalidate();
                 RowBars[qIdx].IsIndeterminate = true;
-                RowBars[qIdx].Value = 20;
-                RowBadgeLabels[qIdx].ForeColor = DlgPalette.AccentBlue;
-                RowBadgeLabels[qIdx].Text = DlgIsKorean ? "설치 중... 20%" : "Running... 20%";
+                RowBars[qIdx].Value = 25;
+                RowBadgeLabels[qIdx].ForeColor = IsDryRun ? DlgPalette.AccentViolet : DlgPalette.AccentBlue;
+                RowBadgeLabels[qIdx].Text = IsDryRun
+                    ? (DlgIsKorean ? "검증 중... 25%" : "Checking... 25%")
+                    : (DlgIsKorean ? "설치 중... 25%" : "Running... 25%");
                 OverallBar.IsIndeterminate = true;
-                DelayStatusLabel.ForeColor = DlgPalette.AccentBlue;
-                DelayStatusLabel.Text = (DlgIsKorean ? "설치 진행 중: " : "Installing: ") + qEntry.DisplayName;
+                DelayStatusLabel.ForeColor = IsDryRun ? DlgPalette.AccentViolet : DlgPalette.AccentBlue;
+                DelayStatusLabel.Text = (IsDryRun
+                    ? (DlgIsKorean ? "매개변수·파일 검증 중: " : "Inspecting item: ")
+                    : (DlgIsKorean ? "설치 진행 중: " : "Installing: ")) + qEntry.DisplayName;
                 UpdateOverallProgressUi();
 
-                if (string.IsNullOrEmpty(qEntry.ResolvedPath) || !File.Exists(qEntry.ResolvedPath))
+                string execCandidatePath = !string.IsNullOrEmpty(qEntry.ResolvedPath) ? qEntry.ResolvedPath : "";
+                bool filePresentOnDisk = !string.IsNullOrEmpty(execCandidatePath) && File.Exists(execCandidatePath);
+                string execArgsText = qEntry.SilentArgs ?? "";
+                string engId = "unknown";
+                string engLabel = LauncherForm.DetectInstallerEngineOnDisk(execCandidatePath, DlgIsKorean, out engId);
+                string workDirStr = !string.IsNullOrEmpty(execCandidatePath) ? (Path.GetDirectoryName(execCandidatePath) ?? "") : "";
+                string formattedCmdPreview = LauncherForm.FormatExecutionCommandLine(execCandidatePath, qEntry.CommandLine, execArgsText);
+                bool diagIsWarn = false;
+                string diagMsg = LauncherForm.AnalyzeSilentArgsForLog(execCandidatePath, engId, execArgsText, qEntry.UseSilentMode, DlgIsKorean, out diagIsWarn);
+
+                AppendRunLog("");
+                AppendRunLog(string.Format("[{0}/{1}] {2}", qIdx + 1, Entries.Count, qEntry.DisplayName));
+                AppendRunLog(string.Format("  [ENGINE]  {0}", engLabel));
+                AppendRunLog(string.Format("  [WORKDIR] {0}", string.IsNullOrEmpty(workDirStr) ? "(unresolved)" : workDirStr));
+                AppendRunLog(string.Format("  [CMD]     {0}", formattedCmdPreview));
+                AppendRunLog(string.Format("  [{0}]   {1}", diagIsWarn ? "WARN" : "PASS", diagMsg));
+
+                if (IsDryRun)
+                {
+                    await Task.Run(() => System.Threading.Thread.Sleep(140));
+                    if (IsClosingRequested) return;
+                    if (!filePresentOnDisk)
+                    {
+                        qEntry.Status = "error";
+                        qEntry.ProgressPercent = 100;
+                        RowBars[qIdx].IsIndeterminate = false;
+                        RowBars[qIdx].IsError = true;
+                        RowBars[qIdx].Value = 100;
+                        RowCards[qIdx].CustomBorder = Color.FromArgb(244, 63, 94);
+                        RowCards[qIdx].Invalidate();
+                        RowBadgeLabels[qIdx].ForeColor = Color.FromArgb(244, 63, 94);
+                        RowBadgeLabels[qIdx].Text = DlgIsKorean ? "파일 미발견" : "Missing";
+                        MissingNames.Add(qEntry.DisplayName);
+                        AppendRunLog(DlgIsKorean
+                            ? "  [CHECK]   현재 루트 경로에서 설치 파일을 찾지 못했습니다."
+                            : "  [CHECK]   Target installer file was not found under current root path.");
+                    }
+                    else
+                    {
+                        if (diagIsWarn) WarnCount++;
+                        qEntry.Status = "completed";
+                        qEntry.ProgressPercent = 100;
+                        InstalledCount++;
+                        RowBars[qIdx].IsIndeterminate = false;
+                        RowBars[qIdx].IsEmerald = !diagIsWarn;
+                        RowBars[qIdx].Value = 100;
+                        RowCards[qIdx].CustomBorder = diagIsWarn ? DlgPalette.AccentAmber : DlgPalette.AccentEmerald;
+                        RowCards[qIdx].Invalidate();
+                        RowBadgeLabels[qIdx].ForeColor = diagIsWarn ? DlgPalette.AccentAmber : DlgPalette.AccentEmerald;
+                        RowBadgeLabels[qIdx].Text = diagIsWarn
+                            ? (DlgIsKorean ? "주의 (로그 확인)" : "Warn")
+                            : (DlgIsKorean ? "검증 통과" : "OK");
+                        AppendRunLog(DlgIsKorean
+                            ? "  [DRY-RUN] 실제 프로세스를 실행하지 않고 시뮬레이션 완료."
+                            : "  [DRY-RUN] Simulated without spawning process.");
+                    }
+                }
+                else if (!filePresentOnDisk)
                 {
                     qEntry.Status = "error";
                     qEntry.ProgressPercent = 100;
@@ -1728,11 +1956,11 @@ ${emojiInitLines}
                     RowBadgeLabels[qIdx].ForeColor = Color.FromArgb(244, 63, 94);
                     RowBadgeLabels[qIdx].Text = DlgIsKorean ? "파일 미발견" : "Missing";
                     MissingNames.Add(qEntry.DisplayName);
+                    AppendRunLog(DlgIsKorean ? "  [ERROR]   파일 미발견으로 실행 생략됨." : "  [ERROR]   Skipped because file was not found.");
                 }
                 else
                 {
                     string execFullPath = qEntry.ResolvedPath;
-                    string execArgsText = qEntry.SilentArgs ?? "";
                     try
                     {
                         await Task.Run(() =>
@@ -1752,8 +1980,9 @@ ${emojiInitLines}
                         RowCards[qIdx].Invalidate();
                         RowBadgeLabels[qIdx].ForeColor = DlgPalette.AccentEmerald;
                         RowBadgeLabels[qIdx].Text = DlgIsKorean ? "완료" : "Done";
+                        AppendRunLog(DlgIsKorean ? "  [DONE]    프로세스 종료 확인." : "  [DONE]    Process exited.");
                     }
-                    catch
+                    catch (Exception runEx)
                     {
                         if (IsClosingRequested) return;
                         qEntry.Status = "error";
@@ -1766,6 +1995,7 @@ ${emojiInitLines}
                         RowBadgeLabels[qIdx].ForeColor = Color.FromArgb(244, 63, 94);
                         RowBadgeLabels[qIdx].Text = DlgIsKorean ? "실행 오류" : "Error";
                         MissingNames.Add(qEntry.DisplayName);
+                        AppendRunLog("  [ERROR]   " + runEx.Message);
                     }
                 }
 
@@ -1775,14 +2005,28 @@ ${emojiInitLines}
                 if (!IsClosingRequested && qIdx < Entries.Count - 1 && DelaySeconds > 0)
                 {
                     OverallBar.IsIndeterminate = false;
-                    for (int wSec = DelaySeconds; wSec > 0; wSec--)
+                    AppendRunLog(DlgIsKorean
+                        ? string.Format("  [WAIT]    다음 설치 전 지연 대기: {0}초", DelaySeconds)
+                        : string.Format("  [WAIT]    Inter-install delay: {0}s", DelaySeconds));
+                    if (IsDryRun)
                     {
-                        if (IsClosingRequested) break;
                         DelayStatusLabel.ForeColor = DlgPalette.AccentAmber;
                         DelayStatusLabel.Text = DlgIsKorean
-                            ? string.Format("다음 설치 전 정리 대기 중... ({0}초)", wSec)
-                            : string.Format("Cleanup wait before next install... ({0}s)", wSec);
-                        await Task.Run(() => System.Threading.Thread.Sleep(1000));
+                            ? string.Format("설치 지연 {0}초 대기 시뮬레이션", DelaySeconds)
+                            : string.Format("Simulating {0}s inter-install delay", DelaySeconds);
+                        await Task.Run(() => System.Threading.Thread.Sleep(150));
+                    }
+                    else
+                    {
+                        for (int wSec = DelaySeconds; wSec > 0; wSec--)
+                        {
+                            if (IsClosingRequested) break;
+                            DelayStatusLabel.ForeColor = DlgPalette.AccentAmber;
+                            DelayStatusLabel.Text = DlgIsKorean
+                                ? string.Format("다음 설치 전 정리 대기 중... ({0}초)", wSec)
+                                : string.Format("Cleanup wait before next install... ({0}s)", wSec);
+                            await Task.Run(() => System.Threading.Thread.Sleep(1000));
+                        }
                     }
                 }
             }
@@ -1794,11 +2038,38 @@ ${emojiInitLines}
             if (IsClosingRequested) return;
 
             OverallBar.IsIndeterminate = false;
-            OverallBar.IsEmerald = (MissingNames.Count == 0);
+            OverallBar.IsEmerald = (MissingNames.Count == 0 && WarnCount == 0);
             OverallBar.IsError = (MissingNames.Count > 0 && InstalledCount == 0);
             UpdateOverallProgressUi();
 
-            if (MissingNames.Count == 0)
+            AppendRunLog("");
+            AppendRunLog(string.Format(
+                "[SUMMARY] passed={0} | warn={1} | missing_or_error={2}",
+                InstalledCount,
+                WarnCount,
+                MissingNames.Count
+            ));
+
+            if (IsDryRun)
+            {
+                if (MissingNames.Count == 0 && WarnCount == 0)
+                {
+                    DelayStatusLabel.ForeColor = DlgPalette.AccentEmerald;
+                    DelayStatusLabel.Text = DlgIsKorean
+                        ? string.Format("테스트 검증 완료 ({0}개 정상, 실제 설치 미실행)", InstalledCount)
+                        : string.Format("Dry-run passed ({0} OK, no changes applied)", InstalledCount);
+                }
+                else
+                {
+                    DelayStatusLabel.ForeColor = DlgPalette.AccentAmber;
+                    DelayStatusLabel.Text = DlgIsKorean
+                        ? string.Format("테스트 완료: 통과 {0}개 · 주의 {1}개 · 미발견 {2}개", InstalledCount, WarnCount, MissingNames.Count)
+                        : string.Format("Dry-run: {0} OK · {1} Warn · {2} Missing", InstalledCount, WarnCount, MissingNames.Count);
+                }
+                DlgFooterSummaryLabel.ForeColor = DelayStatusLabel.ForeColor;
+                DlgFooterSummaryLabel.Text = DelayStatusLabel.Text;
+            }
+            else if (MissingNames.Count == 0)
             {
                 DelayStatusLabel.ForeColor = DlgPalette.AccentEmerald;
                 DelayStatusLabel.Text = DlgIsKorean
@@ -1881,6 +2152,7 @@ ${emojiInitLines}
         private Label DelayLabel;
         private NumericUpDown DelayUpDown;
         private Label StatusLabel;
+        private EmbossedButton FooterTestRunBtn;
         private EmbossedButton FooterInstallBtn;
         private int InstallDelaySeconds = 3;
 
@@ -2155,7 +2427,20 @@ ${progInitLines}
                 InstallDelaySeconds = (int)DelayUpDown.Value;
                 SaveCatalog();
             };
-            StatusLabel = new Label { Left = 436, Top = 19, Width = 580, Height = 20 };
+            StatusLabel = new Label { Left = 436, Top = 19, Width = 440, Height = 20 };
+            FooterTestRunBtn = new EmbossedButton
+            {
+                Width = 152,
+                Height = 36,
+                Top = 10,
+                Left = 894,
+                Variant = 0,
+                Font = BoldUiFont,
+                Radius = 9,
+                IconEmoji = "\\ud83e\\uddea",
+                IconSize = 14
+            };
+            FooterTestRunBtn.Click += (s, e) => RunSelectedTestPreview();
             FooterInstallBtn = new EmbossedButton
             {
                 Width = 214,
@@ -2167,7 +2452,7 @@ ${progInitLines}
                 Radius = 9
             };
             FooterInstallBtn.Click += (s, e) => RunSelectedInstallers();
-            FooterPanel.Controls.AddRange(new Control[] { InstallBar, DelayLabel, DelayUpDown, StatusLabel, FooterInstallBtn });
+            FooterPanel.Controls.AddRange(new Control[] { InstallBar, DelayLabel, DelayUpDown, StatusLabel, FooterTestRunBtn, FooterInstallBtn });
 
             // Main Workspace
             MainHostPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16) };
@@ -2586,7 +2871,15 @@ ${progInitLines}
             if (FooterPanel != null && FooterInstallBtn != null && StatusLabel != null)
             {
                 FooterInstallBtn.Left = Math.Max(610, FooterPanel.ClientSize.Width - FooterInstallBtn.Width - 18);
-                StatusLabel.Width = Math.Max(100, FooterInstallBtn.Left - StatusLabel.Left - 14);
+                if (FooterTestRunBtn != null)
+                {
+                    FooterTestRunBtn.Left = FooterInstallBtn.Left - FooterTestRunBtn.Width - 8;
+                    StatusLabel.Width = Math.Max(80, FooterTestRunBtn.Left - StatusLabel.Left - 14);
+                }
+                else
+                {
+                    StatusLabel.Width = Math.Max(100, FooterInstallBtn.Left - StatusLabel.Left - 14);
+                }
             }
             if (FilterBarPanel != null && SelectedBadgeWell != null && SelectAllBtn != null && SilentCheck != null && SearchWell != null)
             {
@@ -3053,7 +3346,7 @@ ${progInitLines}
             EmbossedButton[] allBtns = new EmbossedButton[]
             {
                 NavLauncherBtn, NavHelpBtn, HeaderInstallBtn, PresetDBtn, PresetPeBtn, PresetRelBtn,
-                BrowseBtn, ScanBtn, ScanProgBtn, AddCategoryBtn, AddProgramBtn, LangBtn, ThemeBtn, SelectAllBtn, FooterInstallBtn
+                BrowseBtn, ScanBtn, ScanProgBtn, AddCategoryBtn, AddProgramBtn, LangBtn, ThemeBtn, SelectAllBtn, FooterTestRunBtn, FooterInstallBtn
             };
             foreach (var b in allBtns)
             {
@@ -3091,6 +3384,9 @@ ${progInitLines}
             SelectAllBtn.Text = IsKorean ? "현재 목록 전체 선택" : "Select All Visible";
             SilentCheck.Text = IsKorean ? "무인(자동) 설치 인자 적용" : "Use silent install flags";
             DelayLabel.Text = IsKorean ? "설치 지연 (초)" : "Delay (sec)";
+            FooterTestRunBtn.IconEmoji = "\\ud83e\\uddea";
+            FooterTestRunBtn.IconSize = 14;
+            FooterTestRunBtn.Text = IsKorean ? "테스트 실행 (로그)" : "Test Run (Log)";
 
             UpdateSelectionCounts();
             Invalidate(true);
@@ -3571,7 +3867,8 @@ ${progInitLines}
         private static bool ShouldUseFileIcon(ProgramDef progItem, string resolvedFullPath)
         {
             if (progItem == null || string.IsNullOrEmpty(resolvedFullPath) || !File.Exists(resolvedFullPath)) return false;
-            return progItem.UseFileIcon || progItem.Emoji == "\\ud83d\\udcbf" || progItem.Emoji == "\\ud83d\\udcc2";
+            if (progItem.PreferEmojiOnly && !progItem.UseFileIcon) return false;
+            return true;
         }
 
         private static string GuessSmartEmoji(string titleVal, string relExeVal)
@@ -4259,10 +4556,174 @@ ${progInitLines}
             };
         }
 
+        public static string FormatExecutionCommandLine(string fullPath, string fallbackCmdLine, string argsText)
+        {
+            string trimmedArgs = string.IsNullOrWhiteSpace(argsText) ? "" : argsText.Trim();
+            if (!string.IsNullOrEmpty(fullPath) && fullPath.EndsWith(".msi", StringComparison.OrdinalIgnoreCase))
+            {
+                return "msiexec.exe /i \\"" + fullPath + "\\"" + (string.IsNullOrEmpty(trimmedArgs) ? "" : " " + trimmedArgs);
+            }
+            if (!string.IsNullOrEmpty(fullPath))
+            {
+                return "\\"" + fullPath + "\\"" + (string.IsNullOrEmpty(trimmedArgs) ? "" : " " + trimmedArgs);
+            }
+            return fallbackCmdLine ?? "";
+        }
+
+        public static string DetectInstallerEngineOnDisk(string fullPath, bool isKorean, out string engineId)
+        {
+            engineId = "unknown";
+            if (string.IsNullOrEmpty(fullPath) || !File.Exists(fullPath))
+            {
+                engineId = "missing";
+                return isKorean ? "디스크에서 파일 미발견" : "File Missing on Disk";
+            }
+            string lowerExt = (Path.GetExtension(fullPath) ?? "").ToLowerInvariant();
+            if (lowerExt == ".msi")
+            {
+                engineId = "msi";
+                return "Windows Installer (.msi)";
+            }
+            if (lowerExt == ".bat" || lowerExt == ".cmd" || lowerExt == ".ps1")
+            {
+                engineId = "script";
+                return isKorean ? "스크립트 / 배치 파일 (" + lowerExt + ")" : "Script / Batch (" + lowerExt + ")";
+            }
+
+            try
+            {
+                byte[] scanBuf;
+                using (var fsScan = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    int readCap = (int)Math.Min(fsScan.Length, 524288L);
+                    scanBuf = new byte[readCap];
+                    int readTotal = 0;
+                    while (readTotal < readCap)
+                    {
+                        int nRead = fsScan.Read(scanBuf, readTotal, readCap - readTotal);
+                        if (nRead <= 0) break;
+                        readTotal += nRead;
+                    }
+                }
+                string asciiChunk = Encoding.ASCII.GetString(scanBuf);
+                string uniChunk = Encoding.Unicode.GetString(scanBuf);
+                if (asciiChunk.IndexOf("NullsoftInst", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    uniChunk.IndexOf("Nullsoft", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    engineId = "nsis";
+                    return "Nullsoft Scriptable Install System (NSIS)";
+                }
+                if (asciiChunk.IndexOf("Inno Setup", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    uniChunk.IndexOf("Inno Setup", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    engineId = "inno";
+                    return "Inno Setup";
+                }
+                if (asciiChunk.IndexOf("WixBundle", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    uniChunk.IndexOf("WixBundle", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    engineId = "wix";
+                    return "WiX Toolset Bundle";
+                }
+                if (asciiChunk.IndexOf("InstallShield", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    uniChunk.IndexOf("InstallShield", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    engineId = "installshield";
+                    return "InstallShield";
+                }
+                if (asciiChunk.IndexOf(";!@Install@!", StringComparison.Ordinal) >= 0)
+                {
+                    engineId = "7zsfx";
+                    return "7-Zip SFX Archive";
+                }
+            }
+            catch { }
+
+            engineId = "custom";
+            return isKorean ? "일반 실행/전용 설치기 (.exe)" : "Standard / Custom Executable (.exe)";
+        }
+
+        public static string AnalyzeSilentArgsForLog(string fullPath, string engineId, string argsText, bool silentEnabled, bool isKorean, out bool isWarning)
+        {
+            isWarning = false;
+            string trimmedArgs = (argsText ?? "").Trim();
+            if (!silentEnabled)
+            {
+                isWarning = true;
+                return isKorean
+                    ? "무인 설치 체크가 해제되어 일반 GUI 창으로 실행됩니다."
+                    : "Silent flags toggle is OFF; installer will launch interactively.";
+            }
+            if (string.IsNullOrEmpty(trimmedArgs))
+            {
+                if (engineId == "msi")
+                {
+                    isWarning = true;
+                    return isKorean
+                        ? "MSI 패키지지만 무인 인자가 비어 있습니다. (/qn /norestart 권장)"
+                        : "MSI package has no silent flags (/qn /norestart recommended).";
+                }
+                if (engineId == "nsis")
+                {
+                    isWarning = true;
+                    return isKorean
+                        ? "NSIS 설치기입니다. 무인 설치를 위해 대문자 /S 입력을 권장합니다."
+                        : "NSIS installer detected with no args (uppercase /S recommended).";
+                }
+                if (engineId == "inno")
+                {
+                    isWarning = true;
+                    return isKorean
+                        ? "Inno Setup 설치기입니다. (/VERYSILENT /NORESTART 권장)"
+                        : "Inno Setup installer detected with no args (/VERYSILENT /NORESTART recommended).";
+                }
+                return isKorean
+                    ? "별도 무인 인자 없이 기본 모드로 실행됩니다 (포터블·스크립트 등)."
+                    : "No silent arguments configured; runs in default mode.";
+            }
+
+            if (engineId == "nsis")
+            {
+                string[] argTokens = trimmedArgs.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                for (int tokIdx = 0; tokIdx < argTokens.Length; tokIdx++)
+                {
+                    if (argTokens[tokIdx] == "/s")
+                    {
+                        isWarning = true;
+                        return isKorean
+                            ? "NSIS 설치기는 대문자 /S 를 구분합니다. 소문자 /s 는 무시될 수 있습니다."
+                            : "NSIS requires uppercase /S; lowercase /s may be ignored.";
+                    }
+                }
+            }
+            if (engineId == "inno" &&
+                trimmedArgs.IndexOf("/silent", StringComparison.OrdinalIgnoreCase) < 0 &&
+                trimmedArgs.IndexOf("/verysilent", StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                isWarning = true;
+                return isKorean
+                    ? "Inno Setup 설치기에는 보통 /VERYSILENT /NORESTART 또는 /SILENT 가 필요합니다."
+                    : "Inno Setup usually expects /VERYSILENT /NORESTART or /SILENT.";
+            }
+            if (engineId == "msi" &&
+                trimmedArgs.IndexOf("/qn", StringComparison.OrdinalIgnoreCase) < 0 &&
+                trimmedArgs.IndexOf("/quiet", StringComparison.OrdinalIgnoreCase) < 0 &&
+                trimmedArgs.IndexOf("/qb", StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                isWarning = true;
+                return isKorean
+                    ? "MSI 패키지는 /qn /norestart 또는 /quiet 스위치 사용을 권장합니다."
+                    : "MSI packages typically expect /qn /norestart or /quiet.";
+            }
+            return isKorean
+                ? string.Format("무인 설치 인자 적용 준비 완료: {0}", trimmedArgs)
+                : string.Format("Silent arguments ready: {0}", trimmedArgs);
+        }
+
         private void LaunchSingle(ProgramDef p)
         {
             if (p == null) return;
-            RunInstallQueueInModal(new List<ProgramDef> { p }, true);
+            RunInstallQueueInModal(new List<ProgramDef> { p }, true, false);
         }
 
         private void OpenSystemPropertiesDialog()
@@ -4297,10 +4758,25 @@ ${progInitLines}
                 MessageBox.Show(IsKorean ? "설치할 프로그램을 먼저 체크하세요." : "Check at least one program first.");
                 return;
             }
-            RunInstallQueueInModal(targets, false);
+            RunInstallQueueInModal(targets, false, false);
         }
 
-        private void RunInstallQueueInModal(List<ProgramDef> targets, bool isSingleLaunch)
+        private void RunSelectedTestPreview()
+        {
+            var targets = Programs.Where(p => p.Checked).ToList();
+            if (targets.Count == 0)
+            {
+                ShowStyledAlertDialog(
+                    this,
+                    IsKorean ? "테스트 실행 (로그)" : "Test Run (Log)",
+                    IsKorean ? "테스트할 프로그램을 먼저 하나 이상 체크하세요." : "Check at least one program to preview test execution."
+                );
+                return;
+            }
+            RunInstallQueueInModal(targets, false, true);
+        }
+
+        private void RunInstallQueueInModal(List<ProgramDef> targets, bool isSingleLaunch, bool isDryRun)
         {
             if (targets == null || targets.Count == 0) return;
 
@@ -4326,6 +4802,7 @@ ${progInitLines}
                     Program = tProg,
                     ResolvedPath = resolvedExePath,
                     SilentArgs = appliedArgs,
+                    UseSilentMode = SilentCheck.Checked,
                     DisplayName = progDisplayTitle,
                     CommandLine = cmdLineText,
                     Emoji = string.IsNullOrEmpty(tProg.Emoji) ? "\\u2699\\ufe0f" : tProg.Emoji,
@@ -4337,20 +4814,27 @@ ${progInitLines}
 
             HeaderInstallBtn.Enabled = false;
             FooterInstallBtn.Enabled = false;
+            if (FooterTestRunBtn != null) FooterTestRunBtn.Enabled = false;
             DelayUpDown.Enabled = false;
             InstallBar.Maximum = queueEntries.Count;
             InstallBar.Value = 0;
             InstallBar.IsEmerald = false;
             InstallBar.IsError = false;
 
-            using (var runnerDlg = new InstallRunnerDialog(queueEntries, Palette, IsKorean, isSingleLaunch, isSingleLaunch ? 0 : InstallDelaySeconds))
+            using (var runnerDlg = new InstallRunnerDialog(queueEntries, Palette, IsKorean, isSingleLaunch, isSingleLaunch ? 0 : InstallDelaySeconds, isDryRun))
             {
                 runnerDlg.ShowDialog(this);
                 InstallBar.Value = queueEntries.Count;
-                InstallBar.IsEmerald = (runnerDlg.MissingNames.Count == 0);
+                InstallBar.IsEmerald = (runnerDlg.MissingNames.Count == 0 && runnerDlg.WarnCount == 0);
                 InstallBar.IsError = (runnerDlg.MissingNames.Count > 0 && runnerDlg.InstalledCount == 0);
 
-                if (runnerDlg.MissingNames.Count == 0)
+                if (isDryRun)
+                {
+                    StatusLabel.Text = IsKorean
+                        ? string.Format("테스트 실행 완료: 통과 {0}개 · 주의 {1}개 · 미발견 {2}개", runnerDlg.InstalledCount, runnerDlg.WarnCount, runnerDlg.MissingNames.Count)
+                        : string.Format("Dry-run done: {0} OK · {1} Warn · {2} Missing", runnerDlg.InstalledCount, runnerDlg.WarnCount, runnerDlg.MissingNames.Count);
+                }
+                else if (runnerDlg.MissingNames.Count == 0)
                 {
                     StatusLabel.Text = IsKorean
                         ? string.Format("설치 실행 완료 ({0}개)", runnerDlg.InstalledCount)
@@ -4366,6 +4850,7 @@ ${progInitLines}
 
             HeaderInstallBtn.Enabled = true;
             FooterInstallBtn.Enabled = true;
+            if (FooterTestRunBtn != null) FooterTestRunBtn.Enabled = true;
             DelayUpDown.Enabled = true;
         }
 
@@ -5394,8 +5879,9 @@ ${progInitLines}
                     DescriptionKo = "",
                     DescriptionEn = "",
                     Checked = true,
-                    UseFileIcon = false,
-                    IsAutoScanned = false
+                    UseFileIcon = true,
+                    IsAutoScanned = false,
+                    PreferEmojiOnly = false
                 }
                 : editProg;
 
@@ -5413,9 +5899,11 @@ ${progInitLines}
                 peArgsTip.ShowAlways = true;
 
                 string peCurrentEmoji = string.IsNullOrEmpty(peWorkProg.Emoji) ? "\\u2699\\ufe0f" : peWorkProg.Emoji;
-                bool peUseFileIcon = peWorkProg.UseFileIcon || peWorkProg.Emoji == "\\ud83d\\udcbf" || peWorkProg.Emoji == "\\ud83d\\udcc2";
                 string peInitResolvedExe = null;
                 if (!peIsNew) ResolvedPathCache.TryGetValue(peWorkProg.Id, out peInitResolvedExe);
+                bool peHasDiskExe = !string.IsNullOrEmpty(peInitResolvedExe) && File.Exists(peInitResolvedExe);
+                bool pePreferEmojiOnly = peWorkProg.PreferEmojiOnly && !peWorkProg.UseFileIcon;
+                bool peUseFileIcon = !pePreferEmojiOnly && (peWorkProg.UseFileIcon || peHasDiskExe || peIsNew || peWorkProg.Emoji == "\\ud83d\\udcbf" || peWorkProg.Emoji == "\\ud83d\\udcc2");
 
                 var peEmojiLbl = new Label { Left = 24, Top = 74, Width = 104, Height = 18, Text = IsKorean ? "아이콘 / 이모지" : "Icon / Emoji", BackColor = Palette.Surface, ForeColor = Palette.FgSecondary, Font = SubUiFont };
                 var peEmojiWell = new EmbossedPanel
@@ -5430,7 +5918,7 @@ ${progInitLines}
                     ZoneColor = Palette.InputBg,
                     CustomBorder = Palette.Border,
                     IconEmoji = peCurrentEmoji,
-                    IconBitmap = peUseFileIcon ? FileIconStore.GetFileIcon(peInitResolvedExe) : null,
+                    IconBitmap = (peUseFileIcon && peHasDiskExe) ? FileIconStore.GetFileIcon(peInitResolvedExe) : null,
                     IconSize = 22,
                     Cursor = Cursors.Hand
                 };
@@ -5545,6 +6033,7 @@ ${progInitLines}
                 Action<string> peSyncEmojiSelection = (nextProgEm) =>
                 {
                     peUseFileIcon = false;
+                    pePreferEmojiOnly = true;
                     peCurrentEmoji = string.IsNullOrWhiteSpace(nextProgEm) ? "\\u2699\\ufe0f" : nextProgEm.Trim();
                     peEmojiWell.IconBitmap = null;
                     peEmojiWell.IconEmoji = peCurrentEmoji;
@@ -5670,6 +6159,7 @@ ${progInitLines}
                     if (peExtractedBmp != null)
                     {
                         peUseFileIcon = true;
+                        pePreferEmojiOnly = false;
                         peEmojiWell.IconBitmap = peExtractedBmp;
                         peEmojiWell.Invalidate();
                         peFileIconBtn.IsSelected = true;
@@ -5742,10 +6232,22 @@ ${progInitLines}
                                     if (string.IsNullOrWhiteSpace(peNameEnTb.Text)) peNameEnTb.Text = peStemName;
                                 }
                             }
-                            if (peUseFileIcon)
+                            if (!pePreferEmojiOnly)
                             {
-                                peEmojiWell.IconBitmap = FileIconStore.GetFileIcon(pePicked);
-                                peEmojiWell.Invalidate();
+                                Image peAutoBmp = FileIconStore.GetFileIcon(pePicked);
+                                if (peAutoBmp != null)
+                                {
+                                    peUseFileIcon = true;
+                                    peEmojiWell.IconBitmap = peAutoBmp;
+                                    peEmojiWell.Invalidate();
+                                    peFileIconBtn.IsSelected = true;
+                                    peFileIconBtn.Invalidate();
+                                    foreach (var peAutoClr in pePresetBtns)
+                                    {
+                                        peAutoClr.IsSelected = false;
+                                        peAutoClr.Invalidate();
+                                    }
+                                }
                             }
                         }
                     }
@@ -5864,6 +6366,61 @@ ${progInitLines}
                     Text = IsKorean ? "일괄 설치 선택 상태 유지" : "Checked for batch install"
                 };
 
+                var peTestRunBtn = new EmbossedButton
+                {
+                    Left = 24,
+                    Top = 594,
+                    Width = 152,
+                    Height = 36,
+                    Radius = 8,
+                    Palette = Palette,
+                    Variant = 0,
+                    IconEmoji = "\\ud83e\\uddea",
+                    IconSize = 14,
+                    Font = BoldUiFont,
+                    Text = IsKorean ? "테스트 실행 (로그)" : "Test Run (Log)"
+                };
+                peTestRunBtn.Click += (s, e) =>
+                {
+                    var peTestCat = peCatCombo.SelectedItem as CategoryComboChoice;
+                    string peTestCatId = peTestCat != null ? peTestCat.Id : peWorkProg.CategoryId;
+                    var peTestProg = new ProgramDef
+                    {
+                        Id = peWorkProg.Id,
+                        CategoryId = peTestCatId,
+                        Emoji = string.IsNullOrWhiteSpace(peCurrentEmoji) ? "\\u2699\\ufe0f" : peCurrentEmoji.Trim(),
+                        UseFileIcon = peUseFileIcon,
+                        PreferEmojiOnly = pePreferEmojiOnly,
+                        NameKo = string.IsNullOrWhiteSpace(peNameKoTb.Text) ? (peExeTb.Text ?? "Test Program").Trim() : peNameKoTb.Text.Trim(),
+                        NameEn = string.IsNullOrWhiteSpace(peNameEnTb.Text) ? peNameKoTb.Text.Trim() : peNameEnTb.Text.Trim(),
+                        ExeName = NormalizeRelPath(peExeTb.Text),
+                        SilentArgs = (peArgsTb.Text ?? "").Trim()
+                    };
+                    string peTestResolved = peFindDiskFileForPreview();
+                    string peTestFallback = ResolveFallbackExePath(peTestProg);
+                    string peTestShownPath = !string.IsNullOrEmpty(peTestResolved) ? peTestResolved : peTestFallback;
+                    string peTestAppliedArgs = SilentCheck.Checked ? (peTestProg.SilentArgs ?? "") : "";
+                    string peTestCmd = "\\"" + peTestShownPath + "\\"" + (string.IsNullOrWhiteSpace(peTestAppliedArgs) ? "" : " " + peTestAppliedArgs.Trim());
+                    string peTestTitle = IsKorean ? peTestProg.NameKo : (string.IsNullOrEmpty(peTestProg.NameEn) ? peTestProg.NameKo : peTestProg.NameEn);
+                    var peTestEntry = new InstallQueueEntry
+                    {
+                        Program = peTestProg,
+                        ResolvedPath = peTestResolved,
+                        SilentArgs = peTestAppliedArgs,
+                        UseSilentMode = SilentCheck.Checked,
+                        DisplayName = peTestTitle,
+                        CommandLine = peTestCmd,
+                        Emoji = peTestProg.Emoji,
+                        IconBitmap = ShouldUseFileIcon(peTestProg, peTestResolved) ? FileIconStore.GetFileIcon(peTestResolved) : null,
+                        Status = "queued",
+                        ProgressPercent = 0
+                    };
+                    using (var peDryDlg = new InstallRunnerDialog(new List<InstallQueueEntry> { peTestEntry }, Palette, IsKorean, true, 0, true))
+                    {
+                        peDryDlg.ShowDialog(peDlg);
+                    }
+                };
+
                 var peCancelBtn = new EmbossedButton
                 {
                     Left = 362,
@@ -5921,7 +6478,7 @@ ${progInitLines}
                     peNameKoLbl, peNameKoWell, peNameEnLbl, peNameEnWell,
                     peExeLbl, peExeWell, peBrowseBtn, peArgsLbl, peArgsRefBtn, peArgsWell,
                     peDescKoLbl, peDescKoWell, peDescEnLbl, peDescEnWell,
-                    peCheckBox, peCancelBtn, peSaveBtn
+                    peCheckBox, peTestRunBtn, peCancelBtn, peSaveBtn
                 });
                 peDlg.AcceptButton = peSaveBtn;
                 peDlg.CancelButton = peCancelBtn;
@@ -5933,6 +6490,7 @@ ${progInitLines}
                     if (peSelCat != null) peWorkProg.CategoryId = peSelCat.Id;
                     peWorkProg.Emoji = string.IsNullOrWhiteSpace(peCurrentEmoji) ? "\\u2699\\ufe0f" : peCurrentEmoji.Trim();
                     peWorkProg.UseFileIcon = peUseFileIcon;
+                    peWorkProg.PreferEmojiOnly = !peUseFileIcon;
                     peWorkProg.IsAutoScanned = false;
                     peWorkProg.NameKo = peNameKoTb.Text.Trim();
                     peWorkProg.NameEn = string.IsNullOrWhiteSpace(peNameEnTb.Text) ? peWorkProg.NameKo : peNameEnTb.Text.Trim();

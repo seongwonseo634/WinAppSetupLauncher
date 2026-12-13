@@ -344,14 +344,232 @@ export function buildInstallQueue(
     return {
       programId: prog.id,
       emoji: prog.emoji || '⚙️',
+      iconDataUrl: prog.iconDataUrl,
       nameKo: prog.nameKo,
       nameEn: prog.nameEn,
       exePath,
       commandLine: `"${exePath}"${args}`,
+      silentArgs: useSilentArgs ? prog.silentArgs.trim() : '',
       status: 'pending',
       progress: 0,
     };
   });
+}
+
+export interface SilentParamDiagnostic {
+  level: 'ok' | 'info' | 'warn';
+  engineGuess: string;
+  resolvedCommand: string;
+  workingDirectory: string;
+  message: string;
+}
+
+export function getWorkingDirectoryFromPath(fullPath: string): string {
+  const clean = normalizeExeRelativePath(fullPath);
+  const lastSlash = clean.lastIndexOf('\\');
+  return lastSlash > 0 ? clean.slice(0, lastSlash) : clean || '.\\Installers';
+}
+
+export function buildExecutionCommandPreview(
+  exePath: string,
+  silentArgs: string,
+  useSilentArgs: boolean
+): string {
+  const cleanArgs = useSilentArgs ? silentArgs.trim() : '';
+  if (exePath.toLowerCase().endsWith('.msi')) {
+    return `msiexec.exe /i "${exePath}"${cleanArgs ? ` ${cleanArgs}` : ''}`;
+  }
+  return `"${exePath}"${cleanArgs ? ` ${cleanArgs}` : ''}`;
+}
+
+export function analyzeSilentParameters(
+  exePath: string,
+  silentArgs: string,
+  useSilentArgs: boolean,
+  lang: Language
+): SilentParamDiagnostic {
+  const trimmedArgs = silentArgs.trim();
+  const lowerPath = exePath.toLowerCase();
+  const workingDirectory = getWorkingDirectoryFromPath(exePath);
+  const resolvedCommand = buildExecutionCommandPreview(exePath, trimmedArgs, useSilentArgs);
+
+  let engineGuess = 'EXE Setup';
+  if (lowerPath.endsWith('.msi')) {
+    engineGuess = 'Windows Installer (.msi)';
+  } else if (lowerPath.endsWith('.cmd') || lowerPath.endsWith('.bat')) {
+    engineGuess = lang === 'ko' ? '배치 스크립트 (.cmd/.bat)' : 'Batch Script (.cmd/.bat)';
+  } else if (/portable/i.test(lowerPath)) {
+    engineGuess = lang === 'ko' ? '포터블 실행 파일' : 'Portable Executable';
+  } else if (trimmedArgs === '/S') {
+    engineGuess = 'Nullsoft (NSIS)';
+  } else if (/\/(very)?silent/i.test(trimmedArgs) && /\/norestart/i.test(trimmedArgs)) {
+    engineGuess = 'Inno Setup';
+  } else if (/\/silent\s+\/install/i.test(trimmedArgs)) {
+    engineGuess = 'Chromium Setup';
+  } else if (/\/quiet/i.test(trimmedArgs)) {
+    engineGuess = 'WiX / Burn Bootstrapper';
+  }
+
+  if (!useSilentArgs) {
+    return {
+      level: 'info',
+      engineGuess,
+      resolvedCommand,
+      workingDirectory,
+      message:
+        lang === 'ko'
+          ? '무인 설치 옵션 적용이 꺼져 있어 일반 대화형 설치 마법사로 실행됩니다.'
+          : 'Silent flags toggle is OFF — installer will launch with interactive wizard UI.',
+    };
+  }
+
+  if (lowerPath.endsWith('.msi')) {
+    if (!trimmedArgs || !/\/q[nbfr]?/i.test(trimmedArgs)) {
+      return {
+        level: 'warn',
+        engineGuess,
+        resolvedCommand,
+        workingDirectory,
+        message:
+          lang === 'ko'
+            ? '.msi 패키지는 무인 설치를 위해 /qn /norestart 또는 /qb 스위치를 권장합니다.'
+            : '.msi installers typically require /qn /norestart or /qb for unattended setup.',
+      };
+    }
+  }
+
+  if (lowerPath.endsWith('.cmd') || lowerPath.endsWith('.bat')) {
+    if (trimmedArgs) {
+      return {
+        level: 'warn',
+        engineGuess,
+        resolvedCommand,
+        workingDirectory,
+        message:
+          lang === 'ko'
+            ? '배치 파일(.cmd/.bat)은 추가 스위치 없이 실행하도록 매개변수를 비우는 것을 권장합니다.'
+            : 'Batch scripts (.cmd/.bat) normally run without extra silent flags.',
+      };
+    }
+    return {
+      level: 'ok',
+      engineGuess,
+      resolvedCommand,
+      workingDirectory,
+      message:
+        lang === 'ko'
+          ? '스크립트 단독 실행 설정이 정상입니다.'
+          : 'Direct batch script invocation validated cleanly.',
+    };
+  }
+
+  if (/portable/i.test(lowerPath) && trimmedArgs) {
+    return {
+      level: 'warn',
+      engineGuess,
+      resolvedCommand,
+      workingDirectory,
+      message:
+        lang === 'ko'
+          ? '포터블 앱은 설치 과정이 없으므로 무인 설치 옵션을 비워 두는 것을 권장합니다.'
+          : 'Portable executables usually ignore setup flags; leave silent flags empty.',
+    };
+  }
+
+  if (trimmedArgs === '/s' && !/\/v/i.test(trimmedArgs)) {
+    return {
+      level: 'warn',
+      engineGuess: 'NSIS / InstallShield',
+      resolvedCommand,
+      workingDirectory,
+      message:
+        lang === 'ko'
+          ? '소문자 /s 감지됨: NSIS 설치기(7-Zip, 팟플레이어, 카카오톡 등)라면 대문자 /S 를 사용해야 합니다. (InstallShield만 /s 사용)'
+          : 'Lowercase /s detected: NSIS installers require uppercase /S (only InstallShield uses lowercase /s).',
+    };
+  }
+
+  if (!trimmedArgs) {
+    return {
+      level: 'info',
+      engineGuess,
+      resolvedCommand,
+      workingDirectory,
+      message:
+        lang === 'ko'
+          ? '무인 설치 매개변수가 비어 있어 기본 GUI 설치 화면으로 실행됩니다.'
+          : 'No silent flags specified — installer will run with default interactive UI.',
+    };
+  }
+
+  return {
+    level: 'ok',
+    engineGuess,
+    resolvedCommand,
+    workingDirectory,
+    message:
+      lang === 'ko'
+        ? `무인 설치 매개변수 구문 검증 완료 (${trimmedArgs})`
+        : `Silent install parameters verified (${trimmedArgs})`,
+  };
+}
+
+export function buildTestRunLogLines(
+  rootFolder: string,
+  categories: CategoryFolder[],
+  programsToTest: ProgramItem[],
+  useSilentArgs: boolean,
+  delaySeconds: number,
+  lang: Language
+): string[] {
+  const catMap = new Map(categories.map((c) => [c.id, c]));
+  const clampedDelay = clampInstallDelaySeconds(delaySeconds);
+  const lines: string[] = [];
+  lines.push(
+    lang === 'ko'
+      ? `[DRY-RUN] WinAppSetup 테스트 실행 로그 미리보기 (실제 설치 미실행)`
+      : `[DRY-RUN] WinAppSetup Test Run Log Preview (No installers launched)`
+  );
+  lines.push(
+    `[CONFIG] Root="${rootFolder}" | SilentMode=${useSilentArgs ? 'ON' : 'OFF'} | Delay=${clampedDelay}s | Items=${programsToTest.length}`
+  );
+  lines.push('----------------------------------------------------------------');
+
+  let okCount = 0;
+  let warnCount = 0;
+  let infoCount = 0;
+
+  programsToTest.forEach((prog, idx) => {
+    const exePath = getExeFullPath(rootFolder, catMap.get(prog.categoryId), prog);
+    const diag = analyzeSilentParameters(exePath, prog.silentArgs, useSilentArgs, lang);
+    const title = lang === 'ko' ? prog.nameKo : prog.nameEn || prog.nameKo;
+    if (diag.level === 'ok') okCount++;
+    else if (diag.level === 'warn') warnCount++;
+    else infoCount++;
+
+    lines.push(`[#${idx + 1}] ${title} (${prog.exeName})`);
+    lines.push(`  [ENGINE] ${diag.engineGuess}`);
+    lines.push(`  [WORKDIR] ${diag.workingDirectory}`);
+    lines.push(`  [CMD] ${diag.resolvedCommand}`);
+    const tag = diag.level === 'ok' ? 'PASS' : diag.level === 'warn' ? 'WARN' : 'INFO';
+    lines.push(`  [${tag}] ${diag.message}`);
+
+    if (shouldWaitBetweenInstalls(programsToTest.length, idx, clampedDelay)) {
+      lines.push(
+        lang === 'ko'
+          ? `  [WAIT] 다음 항목 전 설치 지연 대기 예정: ${clampedDelay}초`
+          : `  [WAIT] Scheduled inter-install cooldown: ${clampedDelay}s`
+      );
+    }
+  });
+
+  lines.push('----------------------------------------------------------------');
+  lines.push(
+    lang === 'ko'
+      ? `[SUMMARY] 총 ${programsToTest.length}개 테스트 완료 — 정상 ${okCount}개 · 안내 ${infoCount}개 · 주의 ${warnCount}개`
+      : `[SUMMARY] Tested ${programsToTest.length} item(s) — PASS ${okCount} · INFO ${infoCount} · WARN ${warnCount}`
+  );
+  return lines;
 }
 
 export const DEFAULT_INSTALL_DELAY_SECONDS = 3;
@@ -493,6 +711,7 @@ export interface AddProgramInput {
   descriptionEn?: string;
   checked?: boolean;
   useFileIcon?: boolean;
+  iconDataUrl?: string;
   isAutoScanned?: boolean;
 }
 
@@ -513,6 +732,7 @@ export function addProgram(
     descriptionEn: (input.descriptionEn ?? '').trim(),
     checked: input.checked ?? true,
     useFileIcon: input.useFileIcon,
+    iconDataUrl: input.iconDataUrl,
     isAutoScanned: input.isAutoScanned,
   };
   return [...programs, newProg];
@@ -786,6 +1006,8 @@ export function mergeScannedEntries(
         nextPrograms[linkIdx] = {
           ...existingProg,
           exeName: cleanFile,
+          useFileIcon: entry.iconDataUrl ? true : existingProg.useFileIcon,
+          iconDataUrl: entry.iconDataUrl ?? existingProg.iconDataUrl,
         };
       } else {
         const baseName =
@@ -802,9 +1024,24 @@ export function mergeScannedEntries(
           descriptionEn: `${cleanFolder}\\${cleanFile}`,
           checked: false,
           useFileIcon: true,
+          iconDataUrl: entry.iconDataUrl,
           isAutoScanned: true,
         });
         addedCount++;
+      }
+    } else if (entry.iconDataUrl) {
+      const exactIdx = nextPrograms.findIndex(
+        (p) =>
+          p.categoryId === category!.id &&
+          normalizeExeRelativePath(p.exeName).toLowerCase() ===
+            cleanFile.toLowerCase()
+      );
+      if (exactIdx >= 0 && nextPrograms[exactIdx].useFileIcon !== false) {
+        nextPrograms[exactIdx] = {
+          ...nextPrograms[exactIdx],
+          useFileIcon: true,
+          iconDataUrl: entry.iconDataUrl,
+        };
       }
     }
   }

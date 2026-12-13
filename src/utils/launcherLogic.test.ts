@@ -4,8 +4,10 @@ import { DEFAULT_LAUNCHER_CONFIG } from '../data/defaultCatalog';
 import {
   addCategory,
   addProgram,
+  analyzeSilentParameters,
   buildInstallQueue,
   buildOpenSystemPropertiesBatch,
+  buildTestRunLogLines,
   clampInstallDelaySeconds,
   deleteCategoryAndPrograms,
   deriveScannedProgramName,
@@ -28,6 +30,7 @@ import {
   suggestEmojiForProgram,
   toggleProgramSelection,
 } from './launcherLogic';
+import { extractExeIconDataUrl } from './peIconExtractor';
 import { EMOJI_PNG_BASE64 } from '../data/emojiSprites';
 import { SILENT_SWITCH_PRESETS } from '../data/silentSwitches';
 import { UI_COPY } from '../data/i18n';
@@ -510,6 +513,17 @@ test('Windows .EXE generator and ZIP archive builder produce valid outputs', () 
   assert.ok(cs.includes('IsAutoScanned'));
   assert.ok(cs.includes('GuessSmartEmoji'));
   assert.ok(cs.includes('ShouldUseFileIcon'));
+  assert.ok(cs.includes('PreferEmojiOnly'));
+  assert.ok(cs.includes('DetectInstallerEngineOnDisk'));
+  assert.ok(cs.includes('AnalyzeSilentArgsForLog'));
+  assert.ok(cs.includes('FormatExecutionCommandLine'));
+  assert.ok(cs.includes('FooterTestRunBtn'));
+  assert.ok(cs.includes('RunSelectedTestPreview'));
+  assert.ok(cs.includes('peTestRunBtn'));
+  assert.ok(cs.includes('LogPreviewBox'));
+  assert.ok(cs.includes('ToggleLogBtn'));
+  assert.ok(cs.includes('CopyLogBtn'));
+  assert.ok(cs.includes('IsDryRun'));
   assert.ok(cs.includes('peFileIconBtn'));
   assert.ok(cs.includes('peArgsRefBtn'));
   assert.ok(cs.includes('peQuickButtons'));
@@ -607,3 +621,125 @@ test('Windows .EXE generator and ZIP archive builder produce valid outputs', () 
   assert.equal(zip[3], 0x04);
   assert.equal(crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
 });
+
+test('analyzeSilentParameters and buildTestRunLogLines validate MSI, NSIS, scripts, and dry-run log formatting', () => {
+  const msiMissing = analyzeSilentParameters('D:\\Installers\\app.msi', '', true, 'ko');
+  assert.equal(msiMissing.level, 'warn');
+  assert.ok(msiMissing.resolvedCommand.startsWith('msiexec.exe /i "D:\\Installers\\app.msi"'));
+
+  const nsisLowercase = analyzeSilentParameters('D:\\Installers\\7z.exe', '/s', true, 'ko');
+  assert.equal(nsisLowercase.level, 'warn');
+
+  const nsisValid = analyzeSilentParameters('D:\\Installers\\7z.exe', '/S', true, 'ko');
+  assert.equal(nsisValid.level, 'ok');
+  assert.equal(nsisValid.engineGuess, 'Nullsoft (NSIS)');
+
+  const silentOff = analyzeSilentParameters('D:\\Installers\\7z.exe', '/S', false, 'en');
+  assert.equal(silentOff.level, 'info');
+
+  const sampleProgs = DEFAULT_LAUNCHER_CONFIG.programs.slice(0, 2);
+  const logLines = buildTestRunLogLines(
+    'D:\\Installers',
+    DEFAULT_LAUNCHER_CONFIG.categories,
+    sampleProgs,
+    true,
+    4,
+    'ko'
+  );
+  const logJoined = logLines.join('\n');
+  assert.ok(logJoined.includes('[DRY-RUN]'));
+  assert.ok(logJoined.includes('[ENGINE]'));
+  assert.ok(logJoined.includes('[WORKDIR]'));
+  assert.ok(logJoined.includes('[CMD]'));
+  assert.ok(logJoined.includes('[WAIT]'));
+  assert.ok(logJoined.includes('4초'));
+  assert.ok(logJoined.includes('[SUMMARY]'));
+});
+
+test('extractExeIconDataUrl extracts PNG RT_ICON via PE .rsrc headers and rejects non-PE buffers', () => {
+  assert.equal(extractExeIconDataUrl(new ArrayBuffer(16)), null);
+
+  // Build minimal valid PE32 binary with 1 .rsrc section at raw offset 0x200, RVA 0x1000
+  const buf = new ArrayBuffer(0x500);
+  const bytes = new Uint8Array(buf);
+  const view = new DataView(buf);
+
+  // DOS header
+  view.setUint16(0, 0x5a4d, true); // 'MZ'
+  view.setUint32(0x3c, 0x80, true); // e_lfanew = 0x80
+
+  // PE signature + COFF header
+  view.setUint32(0x80, 0x00004550, true); // 'PE\0\0'
+  view.setUint16(0x84 + 2, 1, true); // NumberOfSections = 1
+  view.setUint16(0x84 + 16, 224, true); // SizeOfOptionalHeader (PE32 = 224)
+
+  // Optional header (starts at 0x98)
+  const opt = 0x98;
+  view.setUint16(opt, 0x10b, true); // PE32 magic
+  view.setUint32(opt + 92, 16, true); // NumberOfRvaAndSizes
+  view.setUint32(opt + 96 + 2 * 8, 0x1000, true); // Resource Directory RVA
+  view.setUint32(opt + 96 + 2 * 8 + 4, 0x200, true); // Resource Directory Size
+
+  // Section header '.rsrc' at opt + 224 = 0x178
+  const sec = opt + 224;
+  view.setUint32(sec + 8, 0x200, true); // VirtualSize
+  view.setUint32(sec + 12, 0x1000, true); // VirtualAddress
+  view.setUint32(sec + 16, 0x200, true); // SizeOfRawData
+  view.setUint32(sec + 20, 0x200, true); // PointerToRawData
+
+  // .rsrc layout starting at raw offset 0x200 (RVA 0x1000):
+  // 0x00: Root dir (2 entries: type 3 RT_ICON, type 14 RT_GROUP_ICON) = 16 + 16 = 32 bytes
+  const rsrc = 0x200;
+  view.setUint16(rsrc + 14, 2, true); // idCount = 2
+  // Entry 0: ID=3 (RT_ICON) -> dir at rel 0x20
+  view.setUint32(rsrc + 16, 3, true);
+  view.setUint32(rsrc + 20, 0x80000020, true);
+  // Entry 1: ID=14 (RT_GROUP_ICON) -> dir at rel 0x38
+  view.setUint32(rsrc + 24, 14, true);
+  view.setUint32(rsrc + 28, 0x80000038, true);
+
+  // Rel 0x20: Type 3 Name dir (1 entry: id 1 -> lang dir at rel 0x50)
+  view.setUint16(rsrc + 0x20 + 14, 1, true);
+  view.setUint32(rsrc + 0x20 + 16, 1, true);
+  view.setUint32(rsrc + 0x20 + 20, 0x80000050, true);
+
+  // Rel 0x38: Type 14 Name dir (1 entry: id 101 -> lang dir at rel 0x68)
+  view.setUint16(rsrc + 0x38 + 14, 1, true);
+  view.setUint32(rsrc + 0x38 + 16, 101, true);
+  view.setUint32(rsrc + 0x38 + 20, 0x80000068, true);
+
+  // Rel 0x50: Type 3 Lang dir (1 entry: id 1033 -> leaf at rel 0x80)
+  view.setUint16(rsrc + 0x50 + 14, 1, true);
+  view.setUint32(rsrc + 0x50 + 16, 1033, true);
+  view.setUint32(rsrc + 0x50 + 20, 0x80, true);
+
+  // Rel 0x68: Type 14 Lang dir (1 entry: id 1033 -> leaf at rel 0x90)
+  view.setUint16(rsrc + 0x68 + 14, 1, true);
+  view.setUint32(rsrc + 0x68 + 16, 1033, true);
+  view.setUint32(rsrc + 0x68 + 20, 0x90, true);
+
+  // Rel 0x80: DataEntry for RT_ICON #1 -> RVA 0x1100, size 16 (minimal PNG header bytes)
+  view.setUint32(rsrc + 0x80, 0x1100, true);
+  view.setUint32(rsrc + 0x84, 16, true);
+
+  // Rel 0x90: DataEntry for RT_GROUP_ICON #101 -> RVA 0x10b0, size 20
+  view.setUint32(rsrc + 0x90, 0x10b0, true);
+  view.setUint32(rsrc + 0x94, 20, true);
+
+  // Rel 0xb0: GRPICONDIR (6 bytes) + 1 GRPICONDIRENTRY (14 bytes)
+  view.setUint16(rsrc + 0xb0 + 2, 1, true); // idType = 1
+  view.setUint16(rsrc + 0xb0 + 4, 1, true); // idCount = 1
+  view.setUint8(rsrc + 0xb0 + 6, 32); // width = 32
+  view.setUint8(rsrc + 0xb0 + 7, 32); // height = 32
+  view.setUint16(rsrc + 0xb0 + 10, 1, true); // planes
+  view.setUint16(rsrc + 0xb0 + 12, 32, true); // bitCount
+  view.setUint32(rsrc + 0xb0 + 14, 16, true); // dwBytesInRes
+  view.setUint16(rsrc + 0xb0 + 18, 1, true); // nID = 1
+
+  // Rel 0x100: PNG signature payload
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52], rsrc + 0x100);
+
+  const dataUrl = extractExeIconDataUrl(buf);
+  assert.ok(dataUrl && dataUrl.startsWith('data:image/png;base64,'));
+});
+

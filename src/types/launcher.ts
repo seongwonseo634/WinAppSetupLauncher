@@ -27,6 +27,7 @@ export interface ProgramItem {
   descriptionEn: string;
   checked: boolean;
   useFileIcon?: boolean;
+  iconDataUrl?: string;
   isAutoScanned?: boolean;
 }
 
@@ -41,10 +42,12 @@ export type InstallStepStatus = 'pending' | 'running' | 'completed' | 'failed';
 export interface InstallQueueItem {
   programId: string;
   emoji: string;
+  iconDataUrl?: string;
   nameKo: string;
   nameEn: string;
   exePath: string;
   commandLine: string;
+  silentArgs: string;
   status: InstallStepStatus;
   progress?: number;
 }
@@ -53,4 +56,5 @@ export interface ScannedFileEntry {
   folderName: string;
   fileName: string;
   displayName?: string;
+  iconDataUrl?: string;
 }

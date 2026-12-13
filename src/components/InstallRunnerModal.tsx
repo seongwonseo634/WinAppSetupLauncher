@@ -1,15 +1,32 @@
-import { CheckCircle2, Clock, Hourglass, Loader2, RotateCcw, Timer, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import {
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  Hourglass,
+  Loader2,
+  RotateCcw,
+  Terminal,
+  Timer,
+  X,
+} from 'lucide-react';
 import type { InstallQueueItem, Language } from '../types/launcher';
 import { UI_COPY } from '../data/i18n';
 import {
   MAX_INSTALL_DELAY_SECONDS,
   MIN_INSTALL_DELAY_SECONDS,
+  analyzeSilentParameters,
   clampInstallDelaySeconds,
+  shouldWaitBetweenInstalls,
 } from '../utils/launcherLogic';
 
 interface InstallRunnerModalProps {
   lang: Language;
   isSingleLaunch: boolean;
+  isDryRun?: boolean;
+  useSilentArgs?: boolean;
+  rootFolder?: string;
   queue: InstallQueueItem[];
   isRunning: boolean;
   installDelaySeconds: number;
@@ -25,6 +42,9 @@ const DELAY_PRESETS = [0, 2, 3, 5, 10] as const;
 export function InstallRunnerModal({
   lang,
   isSingleLaunch,
+  isDryRun = false,
+  useSilentArgs = true,
+  rootFolder = 'D:\\Installers',
   queue,
   isRunning,
   installDelaySeconds,
@@ -35,6 +55,9 @@ export function InstallRunnerModal({
   onClose,
 }: InstallRunnerModalProps) {
   const t = UI_COPY[lang];
+  const [showLogPanel, setShowLogPanel] = useState(isDryRun);
+  const [copiedLog, setCopiedLog] = useState(false);
+
   const completedCount = queue.filter((q) => q.status === 'completed').length;
   const totalProgressSum = queue.reduce((sum, item) => {
     if (item.status === 'completed') return sum + 100;
@@ -42,7 +65,96 @@ export function InstallRunnerModal({
     return sum;
   }, 0);
   const pct = queue.length > 0 ? Math.round(totalProgressSum / queue.length) : 0;
-  const isWaitingCooldown = isRunning && delayRemainingSec !== null && delayRemainingSec > 0;
+  const isWaitingCooldown =
+    isRunning && delayRemainingSec !== null && delayRemainingSec > 0;
+
+  const logLines = useMemo(() => {
+    const lines: string[] = [];
+    const header = isDryRun
+      ? lang === 'ko'
+        ? `[DRY-RUN] WinAppSetup 테스트 실행 로그 미리보기 (실제 설치 미실행)`
+        : `[DRY-RUN] WinAppSetup Test Run Log Preview (No installers launched)`
+      : lang === 'ko'
+      ? `[EXEC-LOG] WinAppSetup 실행 명령줄 로그 미리보기`
+      : `[EXEC-LOG] WinAppSetup Execution Command Log`;
+    lines.push(header);
+    lines.push(
+      `[CONFIG] Root="${rootFolder}" | SilentMode=${useSilentArgs ? 'ON' : 'OFF'} | Delay=${installDelaySeconds}s | Queue=${queue.length}`
+    );
+    lines.push('----------------------------------------------------------------');
+
+    let passCount = 0;
+    let warnCount = 0;
+    let infoCount = 0;
+
+    queue.forEach((item, idx) => {
+      const diag = analyzeSilentParameters(
+        item.exePath,
+        item.silentArgs,
+        useSilentArgs,
+        lang
+      );
+      if (item.status === 'pending') {
+        lines.push(`[#${idx + 1}] [QUEUED] ${lang === 'ko' ? item.nameKo : item.nameEn}`);
+        return;
+      }
+
+      if (diag.level === 'ok') passCount++;
+      else if (diag.level === 'warn') warnCount++;
+      else infoCount++;
+
+      const title = lang === 'ko' ? item.nameKo : item.nameEn;
+      lines.push(`[#${idx + 1}] ${title}`);
+      lines.push(`  [ENGINE] ${diag.engineGuess}`);
+      lines.push(`  [WORKDIR] ${diag.workingDirectory}`);
+      lines.push(`  [CMD] ${diag.resolvedCommand}`);
+      const tag = diag.level === 'ok' ? 'PASS' : diag.level === 'warn' ? 'WARN' : 'INFO';
+      lines.push(`  [${tag}] ${diag.message}`);
+      if (item.status === 'completed') {
+        lines.push(
+          isDryRun
+            ? `  [DRY-RUN] ${lang === 'ko' ? '테스트 검증 완료 (EXIT 0)' : 'Dry-run check complete (EXIT 0)'}`
+            : `  [STATUS] ${t.installStatusCompleted}`
+        );
+        if (shouldWaitBetweenInstalls(queue.length, idx, installDelaySeconds)) {
+          lines.push(
+            lang === 'ko'
+              ? `  [WAIT] 다음 설치 전 정리 대기 설정: ${installDelaySeconds}초`
+              : `  [WAIT] Inter-install cooldown configured: ${installDelaySeconds}s`
+          );
+        }
+      }
+    });
+
+    if (!isRunning && queue.length > 0) {
+      lines.push('----------------------------------------------------------------');
+      lines.push(
+        lang === 'ko'
+          ? `[SUMMARY] 총 ${queue.length}개 항목 검증 완료 — 정상 ${passCount} · 안내 ${infoCount} · 주의 ${warnCount}`
+          : `[SUMMARY] Verified ${queue.length} item(s) — PASS ${passCount} · INFO ${infoCount} · WARN ${warnCount}`
+      );
+    }
+    return lines;
+  }, [
+    isDryRun,
+    isRunning,
+    installDelaySeconds,
+    lang,
+    queue,
+    rootFolder,
+    t.installStatusCompleted,
+    useSilentArgs,
+  ]);
+
+  const handleCopyLog = async () => {
+    try {
+      await navigator.clipboard.writeText(logLines.join('\n'));
+      setCopiedLog(true);
+      window.setTimeout(() => setCopiedLog(false), 1800);
+    } catch {
+      // clipboard blocked
+    }
+  };
 
   return (
     <div
@@ -58,10 +170,14 @@ export function InstallRunnerModal({
               id="install-runner-title"
               className="text-base font-semibold text-slate-900 dark:text-slate-50"
             >
-              {isSingleLaunch ? t.installModalSingleTitle : t.installModalTitle}
+              {isDryRun
+                ? t.testRunModalTitle
+                : isSingleLaunch
+                ? t.installModalSingleTitle
+                : t.installModalTitle}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              {t.installModalSubtitle}
+              {isDryRun ? t.testRunModalSubtitle : t.installModalSubtitle}
             </p>
           </div>
           <button
@@ -83,6 +199,8 @@ export function InstallRunnerModal({
                   ? `${t.installDelayWaiting} (${delayRemainingSec}${t.installDelayUnit})`
                   : isRunning
                   ? t.installStatusRunning
+                  : isDryRun
+                  ? t.testRunDoneBadge
                   : t.installAllDone}
               </span>
               <span className="font-semibold">
@@ -191,7 +309,7 @@ export function InstallRunnerModal({
           </div>
 
           {/* Queue List with Per-Program Progress Bars */}
-          <div className="emboss-panel max-h-64 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800 rounded-lg">
+          <div className="emboss-panel max-h-52 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800 rounded-lg">
             {queue.map((item) => {
               const itemPct =
                 item.status === 'completed'
@@ -208,7 +326,15 @@ export function InstallRunnerModal({
                   <div className="flex items-start justify-between gap-4">
                     <div className="min-w-0">
                       <div className="text-sm font-medium text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                        <span aria-hidden="true">{item.emoji}</span>
+                        {item.iconDataUrl ? (
+                          <img
+                            src={item.iconDataUrl}
+                            alt=""
+                            className="w-4 h-4 object-contain shrink-0"
+                          />
+                        ) : (
+                          <span aria-hidden="true">{item.emoji}</span>
+                        )}
                         <span>{lang === 'ko' ? item.nameKo : item.nameEn}</span>
                       </div>
                       <div className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
@@ -232,7 +358,7 @@ export function InstallRunnerModal({
                       {item.status === 'completed' && (
                         <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
                           <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          {t.installStatusCompleted}
+                          {isDryRun ? t.testRunDoneBadge : t.installStatusCompleted}
                         </span>
                       )}
                     </div>
@@ -263,12 +389,42 @@ export function InstallRunnerModal({
             })}
           </div>
 
+          {/* Test Execution Log Preview Console */}
+          {showLogPanel && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
+                  <Terminal className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                  {t.testRunLogHeading}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyLog()}
+                  className="emboss-btn inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-md text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                >
+                  {copiedLog ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  <span>{copiedLog ? t.copiedLogBtn : t.copyLogBtn}</span>
+                </button>
+              </div>
+              <pre
+                data-testid="runner-log-preview"
+                className="rounded-lg bg-slate-950 text-slate-100 p-3.5 text-[11px] font-mono leading-relaxed max-h-48 overflow-y-auto whitespace-pre-wrap break-all border border-slate-800"
+              >
+                {logLines.join('\n')}
+              </pre>
+            </div>
+          )}
+
           <div className="emboss-panel zone-tint-amber rounded-lg p-3.5 text-xs leading-relaxed text-slate-800 dark:text-slate-200">
-            {t.installNoteWebSandbox}
+            {isDryRun ? t.testRunNoteDryRun : t.installNoteWebSandbox}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
+            <div className="flex flex-wrap items-center gap-2">
               {!isRunning && queue.length > 0 && (
                 <button
                   type="button"
@@ -279,6 +435,18 @@ export function InstallRunnerModal({
                   <span>{t.installRerunBtn}</span>
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => setShowLogPanel((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg whitespace-nowrap ${
+                  showLogPanel
+                    ? 'emboss-btn-emerald'
+                    : 'emboss-btn text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <Terminal className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{t.testRunLogHeading}</span>
+              </button>
             </div>
             <div className="flex items-center gap-3">
               <button
