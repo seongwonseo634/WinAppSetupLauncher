@@ -6,6 +6,7 @@ import type {
   LauncherConfig,
   ProgramItem,
   ScannedFileEntry,
+  ThemeMode,
 } from '../types/launcher';
 
 export function sortCategories(categories: CategoryFolder[]): CategoryFolder[] {
@@ -1060,3 +1061,323 @@ export function getCategoryDisplayName(
   const icon = category.emoji || '📁';
   return `${icon} ${lang === 'ko' ? category.nameKo : category.nameEn}`;
 }
+
+export interface BatchEtaParams {
+  queue: ReadonlyArray<Pick<InstallQueueItem, 'status' | 'progress'>>;
+  elapsedMs: number;
+  installDelaySeconds: number;
+  delayRemainingSec: number | null;
+  isDryRun?: boolean;
+  defaultItemDurationMs?: number;
+}
+
+export function estimateBatchRemainingSeconds({
+  queue,
+  elapsedMs,
+  installDelaySeconds,
+  delayRemainingSec,
+  isDryRun = false,
+  defaultItemDurationMs,
+}: BatchEtaParams): number {
+  const total = queue.length;
+  if (total === 0) return 0;
+
+  let completedCount = 0;
+  let pendingCount = 0;
+  let runningProgress: number | null = null;
+
+  for (const item of queue) {
+    if (item.status === 'completed') {
+      completedCount++;
+    } else if (item.status === 'running') {
+      runningProgress = Math.min(98, Math.max(0, item.progress ?? 0));
+    } else {
+      pendingCount++;
+    }
+  }
+
+  const isWaitingCooldown =
+    delayRemainingSec !== null && delayRemainingSec > 0;
+
+  if (completedCount === total && !isWaitingCooldown) {
+    return 0;
+  }
+
+  const delaySec = Math.max(0, installDelaySeconds);
+  const remainingDelaySec = isWaitingCooldown
+    ? (delayRemainingSec ?? 0) + Math.max(0, pendingCount - 1) * delaySec
+    : pendingCount * delaySec;
+
+  const hasRunning = runningProgress !== null;
+  const fullElapsedGaps = isWaitingCooldown
+    ? Math.max(0, completedCount - 1)
+    : hasRunning
+    ? completedCount
+    : Math.max(0, completedCount - 1);
+  const partialCooldownSec = isWaitingCooldown
+    ? Math.max(0, delaySec - (delayRemainingSec ?? 0))
+    : 0;
+  const elapsedDelayMs = (fullElapsedGaps * delaySec + partialCooldownSec) * 1000;
+  const activeElapsedMs = Math.max(0, elapsedMs - elapsedDelayMs);
+
+  const runningFrac =
+    runningProgress !== null ? Math.min(0.95, Math.max(0.05, runningProgress / 100)) : 0;
+  const doneWorkUnits = completedCount + runningFrac;
+  const remainingWorkUnits = pendingCount + (hasRunning ? 1 - runningFrac : 0);
+
+  const fallbackMs = isDryRun ? 220 : defaultItemDurationMs ?? 700;
+  let msPerUnit = fallbackMs;
+  if (completedCount >= 1 && activeElapsedMs >= 150) {
+    msPerUnit = activeElapsedMs / Math.max(completedCount, doneWorkUnits);
+  } else if (doneWorkUnits >= 0.45 && activeElapsedMs >= 200) {
+    msPerUnit = activeElapsedMs / doneWorkUnits;
+  }
+
+  const remainingExecSec = (remainingWorkUnits * msPerUnit) / 1000;
+  const rawTotalSec = remainingExecSec + remainingDelaySec;
+  if (rawTotalSec <= 0) return 0;
+  return Math.max(1, Math.ceil(rawTotalSec));
+}
+
+export function formatDurationLabel(
+  totalSeconds: number,
+  lang: Language
+): string {
+  const safeSec = Math.max(0, Math.round(totalSeconds));
+  const hours = Math.floor(safeSec / 3600);
+  const mins = Math.floor((safeSec % 3600) / 60);
+  const secs = safeSec % 60;
+
+  if (lang === 'ko') {
+    if (hours > 0) {
+      return mins > 0 ? `${hours}시간 ${mins}분` : `${hours}시간`;
+    }
+    if (mins > 0) {
+      return secs > 0 ? `${mins}분 ${secs}초` : `${mins}분`;
+    }
+    return `${secs}초`;
+  }
+
+  if (hours > 0) {
+    return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+  }
+  if (mins > 0) {
+    return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+  }
+  return `${secs}s`;
+}
+
+export interface LauncherBackupMetadata {
+  defaultTheme?: ThemeMode;
+  defaultLanguage?: Language;
+  installDelaySeconds?: number;
+  useSilentArgs?: boolean;
+}
+
+export interface LauncherBackupPayload extends LauncherBackupMetadata {
+  schema: 'winappsetup-config-v1';
+  exportedAt: string;
+  rootFolder: string;
+  categories: CategoryFolder[];
+  programs: ProgramItem[];
+}
+
+export type ParseBackupResult =
+  | {
+      ok: true;
+      config: LauncherConfig;
+      meta: LauncherBackupMetadata;
+    }
+  | {
+      ok: false;
+      reason: 'invalid_json' | 'invalid_schema' | 'empty_catalog';
+    };
+
+export function serializeLauncherBackupJson(
+  config: LauncherConfig,
+  meta: LauncherBackupMetadata = {}
+): string {
+  const payload: LauncherBackupPayload = {
+    schema: 'winappsetup-config-v1',
+    exportedAt: new Date().toISOString(),
+    rootFolder: (config.rootFolder || '.\\Installers').trim() || '.\\Installers',
+    ...(meta.defaultTheme ? { defaultTheme: meta.defaultTheme } : {}),
+    ...(meta.defaultLanguage ? { defaultLanguage: meta.defaultLanguage } : {}),
+    ...(typeof meta.installDelaySeconds === 'number'
+      ? { installDelaySeconds: clampInstallDelaySeconds(meta.installDelaySeconds) }
+      : {}),
+    ...(typeof meta.useSilentArgs === 'boolean'
+      ? { useSilentArgs: meta.useSilentArgs }
+      : {}),
+    categories: sortCategories(config.categories),
+    programs: config.programs,
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
+function readStringField(
+  obj: Record<string, unknown>,
+  primaryKey: string,
+  altKey: string,
+  fallback = ''
+): string {
+  const raw = obj[primaryKey] ?? obj[altKey];
+  return typeof raw === 'string' ? raw : fallback;
+}
+
+function readBooleanField(
+  obj: Record<string, unknown>,
+  primaryKey: string,
+  altKey: string
+): boolean | undefined {
+  const raw = obj[primaryKey] ?? obj[altKey];
+  return typeof raw === 'boolean' ? raw : undefined;
+}
+
+export function parseLauncherBackupJson(rawText: string): ParseBackupResult {
+  const cleaned = rawText.replace(/^\uFEFF/, '').trim();
+  if (!cleaned) {
+    return { ok: false, reason: 'invalid_json' };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    return { ok: false, reason: 'invalid_json' };
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, reason: 'invalid_schema' };
+  }
+
+  const record = parsed as Record<string, unknown>;
+  if (!Array.isArray(record.categories) || !Array.isArray(record.programs)) {
+    return { ok: false, reason: 'invalid_schema' };
+  }
+
+  const normalizedCategories: CategoryFolder[] = [];
+  const usedCatIds = new Set<string>();
+
+  record.categories.forEach((entry, idx) => {
+    if (!entry || typeof entry !== 'object') return;
+    const obj = entry as Record<string, unknown>;
+    const rawId = readStringField(obj, 'id', 'Id').trim();
+    const rawFolder = readStringField(obj, 'folderName', 'FolderName').trim();
+    const rawNameKo = readStringField(obj, 'nameKo', 'NameKo').trim();
+    const rawNameEn = readStringField(obj, 'nameEn', 'NameEn').trim();
+    if (!rawFolder && !rawNameKo && !rawNameEn) return;
+
+    let id = rawId || `cat-imported-${idx + 1}`;
+    while (usedCatIds.has(id)) {
+      id = `${id}-${idx + 1}`;
+    }
+    usedCatIds.add(id);
+
+    const rawOrder = obj.order ?? obj.Order;
+    const order =
+      typeof rawOrder === 'number' && Number.isFinite(rawOrder)
+        ? Math.max(1, Math.round(rawOrder))
+        : normalizedCategories.length + 1;
+
+    const folderName =
+      rawFolder || `${order}. ${rawNameKo || rawNameEn || `Folder${order}`}`;
+
+    normalizedCategories.push({
+      id,
+      order,
+      emoji: readStringField(obj, 'emoji', 'Emoji').trim() || '📁',
+      folderName,
+      nameKo: rawNameKo || rawNameEn || folderName,
+      nameEn: rawNameEn || rawNameKo || folderName,
+      descriptionKo: readStringField(obj, 'descriptionKo', 'DescriptionKo'),
+      descriptionEn: readStringField(obj, 'descriptionEn', 'DescriptionEn'),
+    });
+  });
+
+  if (normalizedCategories.length === 0) {
+    return { ok: false, reason: 'empty_catalog' };
+  }
+
+  const sortedCats = sortCategories(normalizedCategories);
+  const validCatIds = new Set(sortedCats.map((c) => c.id));
+  const fallbackCatId = sortedCats[0].id;
+  const normalizedPrograms: ProgramItem[] = [];
+  const usedProgIds = new Set<string>();
+
+  record.programs.forEach((entry, idx) => {
+    if (!entry || typeof entry !== 'object') return;
+    const obj = entry as Record<string, unknown>;
+    const rawExe = normalizeExeRelativePath(readStringField(obj, 'exeName', 'ExeName'));
+    const rawNameKo = readStringField(obj, 'nameKo', 'NameKo').trim();
+    const rawNameEn = readStringField(obj, 'nameEn', 'NameEn').trim();
+    if (!rawExe && !rawNameKo && !rawNameEn) return;
+
+    let id = readStringField(obj, 'id', 'Id').trim() || `prog-imported-${idx + 1}`;
+    while (usedProgIds.has(id)) {
+      id = `${id}-${idx + 1}`;
+    }
+    usedProgIds.add(id);
+
+    const rawCatId = readStringField(obj, 'categoryId', 'CategoryId').trim();
+    const categoryId = validCatIds.has(rawCatId) ? rawCatId : fallbackCatId;
+
+    const iconDataUrlRaw = obj.iconDataUrl;
+    const iconDataUrl =
+      typeof iconDataUrlRaw === 'string' && iconDataUrlRaw.startsWith('data:image/')
+        ? iconDataUrlRaw
+        : undefined;
+
+    const useFileIcon = readBooleanField(obj, 'useFileIcon', 'UseFileIcon');
+    const isAutoScanned = readBooleanField(obj, 'isAutoScanned', 'IsAutoScanned');
+    const checkedVal = readBooleanField(obj, 'checked', 'Checked');
+
+    normalizedPrograms.push({
+      id,
+      categoryId,
+      emoji:
+        readStringField(obj, 'emoji', 'Emoji').trim() ||
+        suggestEmojiForProgram(rawNameKo || rawNameEn || rawExe, rawExe),
+      nameKo: rawNameKo || rawNameEn || rawExe,
+      nameEn: rawNameEn || rawNameKo || rawExe,
+      exeName: rawExe,
+      silentArgs: readStringField(obj, 'silentArgs', 'SilentArgs').trim(),
+      descriptionKo: readStringField(obj, 'descriptionKo', 'DescriptionKo'),
+      descriptionEn: readStringField(obj, 'descriptionEn', 'DescriptionEn'),
+      checked: checkedVal ?? false,
+      ...(typeof useFileIcon === 'boolean' ? { useFileIcon } : {}),
+      ...(iconDataUrl ? { iconDataUrl } : {}),
+      ...(typeof isAutoScanned === 'boolean' ? { isAutoScanned } : {}),
+    });
+  });
+
+  const rootFolder =
+    (typeof record.rootFolder === 'string' ? record.rootFolder.trim() : '') ||
+    '.\\Installers';
+
+  const meta: LauncherBackupMetadata = {};
+  if (record.defaultTheme === 'light' || record.defaultTheme === 'dark') {
+    meta.defaultTheme = record.defaultTheme;
+  }
+  if (record.defaultLanguage === 'ko' || record.defaultLanguage === 'en') {
+    meta.defaultLanguage = record.defaultLanguage;
+  }
+  if (typeof record.installDelaySeconds === 'number' && Number.isFinite(record.installDelaySeconds)) {
+    meta.installDelaySeconds = clampInstallDelaySeconds(record.installDelaySeconds);
+  }
+  if (typeof record.useSilentArgs === 'boolean') {
+    meta.useSilentArgs = record.useSilentArgs;
+  }
+
+  return {
+    ok: true,
+    config: hydrateCatalogEmojis({
+      rootFolder,
+      categories: sortedCats,
+      programs: normalizedPrograms,
+    }),
+    meta,
+  };
+}
+
+

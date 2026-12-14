@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckSquare,
+  Download,
   FileArchive,
   Folder,
   FolderPlus,
@@ -17,6 +18,7 @@ import {
   Sun,
   Terminal,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import { extractIconFromFile } from './utils/peIconExtractor';
 import { DEFAULT_LAUNCHER_CONFIG } from './data/defaultCatalog';
@@ -50,8 +52,10 @@ import {
   mergeScannedEntries,
   moveProgramToCategory,
   normalizeExeRelativePath,
+  parseLauncherBackupJson,
   pickBestExecutableFromList,
   reorderProgramRelative,
+  serializeLauncherBackupJson,
   setProgramsSelectionByIds,
   shouldWaitBetweenInstalls,
   sortCategories,
@@ -128,6 +132,10 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [useSilentArgs, setUseSilentArgs] = useState(true);
   const [scanNotice, setScanNotice] = useState('');
+  const [backupNotice, setBackupNotice] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
   const [completedIds, setCompletedIds] = useState<Set<string>>(() => new Set());
 
   // Modals state
@@ -160,6 +168,7 @@ export default function App() {
     dryRun: boolean;
     queue: InstallQueueItem[];
     isRunning: boolean;
+    runStartedAt: number | null;
     delayRemainingSec: number | null;
   }>({
     open: false,
@@ -167,6 +176,7 @@ export default function App() {
     dryRun: false,
     queue: [],
     isRunning: false,
+    runStartedAt: null,
     delayRemainingSec: null,
   });
 
@@ -182,6 +192,8 @@ export default function App() {
 
   const runnerTimerRef = useRef<number | null>(null);
   const dndNoticeTimerRef = useRef<number | null>(null);
+  const backupNoticeTimerRef = useRef<number | null>(null);
+  const jsonFileInputRef = useRef<HTMLInputElement | null>(null);
   const installDelayRef = useRef<number>(installDelaySeconds);
   const lastQueueProgramsRef = useRef<{
     programs: ProgramItem[];
@@ -238,6 +250,9 @@ export default function App() {
       }
       if (dndNoticeTimerRef.current) {
         window.clearTimeout(dndNoticeTimerRef.current);
+      }
+      if (backupNoticeTimerRef.current) {
+        window.clearTimeout(backupNoticeTimerRef.current);
       }
     };
   }, []);
@@ -305,6 +320,7 @@ export default function App() {
       dryRun: isDryRun,
       queue: initialQueue,
       isRunning: true,
+      runStartedAt: Date.now(),
       delayRemainingSec: null,
     });
 
@@ -594,6 +610,91 @@ export default function App() {
     setCompletedIds(new Set());
   };
 
+  const showBackupNotice = (type: 'success' | 'error', message: string) => {
+    setBackupNotice({ type, message });
+    if (backupNoticeTimerRef.current) {
+      window.clearTimeout(backupNoticeTimerRef.current);
+    }
+    backupNoticeTimerRef.current = window.setTimeout(() => {
+      setBackupNotice(null);
+    }, 4500);
+  };
+
+  const handleExportJson = () => {
+    const jsonText = serializeLauncherBackupJson(config, {
+      defaultTheme: theme,
+      defaultLanguage: lang,
+      installDelaySeconds,
+      useSilentArgs,
+    });
+    const stamp = new Date().toISOString().slice(0, 10);
+    const filename = `WinAppSetup_Backup_${stamp}.json`;
+    const blob = new Blob([jsonText], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    showBackupNotice('success', `${t.exportJsonNotice} (${filename})`);
+  };
+
+  const handleTriggerImportJson = () => {
+    jsonFileInputRef.current?.click();
+  };
+
+  const handleImportJsonFile = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      const text = await file.text();
+      const result = parseLauncherBackupJson(text);
+      if (!result.ok) {
+        showBackupNotice(
+          'error',
+          result.reason === 'empty_catalog'
+            ? t.importJsonErrorEmpty
+            : t.importJsonErrorInvalid
+        );
+        return;
+      }
+
+      setConfig(result.config);
+      if (result.meta.defaultTheme) {
+        setTheme(result.meta.defaultTheme);
+      }
+      if (result.meta.defaultLanguage) {
+        setLang(result.meta.defaultLanguage);
+      }
+      if (typeof result.meta.installDelaySeconds === 'number') {
+        handleChangeInstallDelay(result.meta.installDelaySeconds);
+      }
+      if (typeof result.meta.useSilentArgs === 'boolean') {
+        setUseSilentArgs(result.meta.useSilentArgs);
+      }
+      setActiveCategoryId('all');
+      setSearchQuery('');
+      setCompletedIds(new Set());
+      setScanNotice('');
+
+      const nextT = UI_COPY[result.meta.defaultLanguage ?? lang];
+      showBackupNotice(
+        'success',
+        `${nextT.importJsonSuccess}: ${result.config.categories.length} / ${result.config.programs.length}${nextT.programsCountUnit}`
+      );
+    } catch {
+      showBackupNotice('error', t.importJsonErrorInvalid);
+    }
+  };
+
   const showDndToast = (message: string) => {
     setDndNotice(message);
     if (dndNoticeTimerRef.current) {
@@ -858,10 +959,154 @@ export default function App() {
           </div>
         </div>
 
+        {activeTab === 'launcher' && (
+          <div
+            role="region"
+            aria-label={t.quickFilterLabel}
+            className="border-t border-slate-200/80 dark:border-slate-800/80"
+          >
+            <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-2 flex items-center gap-2 overflow-x-auto">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0 pr-1">
+                {t.quickFilterLabel}
+              </span>
+
+              <button
+                type="button"
+                aria-pressed={activeCategoryId === 'all'}
+                data-quick-category="all"
+                onClick={() => setActiveCategoryId('all')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                  activeCategoryId === 'all'
+                    ? 'emboss-btn-primary text-white'
+                    : 'emboss-btn text-slate-700 dark:text-slate-200 hover:text-blue-700 dark:hover:text-sky-300'
+                }`}
+              >
+                <Folder className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{t.allCategories}</span>
+                <span
+                  className={`tabular-nums text-[11px] font-bold px-1.5 py-0.5 rounded-full ${
+                    activeCategoryId === 'all'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-slate-200/80 dark:bg-slate-700/80 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  {config.programs.length}
+                </span>
+              </button>
+
+              {categories.map((cat) => {
+                const isSelected = activeCategoryId === cat.id;
+                const count = categoryCounts.get(cat.id) ?? 0;
+                const draggedProg = draggedProgramId
+                  ? config.programs.find((p) => p.id === draggedProgramId)
+                  : undefined;
+                const isDropTarget =
+                  draggedProgramId !== null &&
+                  dropCategoryTargetId === cat.id &&
+                  draggedProg?.categoryId !== cat.id;
+
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    aria-pressed={isSelected}
+                    data-quick-category={cat.id}
+                    onClick={() => setActiveCategoryId(cat.id)}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (dropCategoryTargetId !== cat.id) {
+                        setDropCategoryTargetId(cat.id);
+                      }
+                    }}
+                    onDragLeave={() => {
+                      if (dropCategoryTargetId === cat.id) {
+                        setDropCategoryTargetId(null);
+                      }
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const srcId =
+                        draggedProgramId || e.dataTransfer.getData('text/plain');
+                      if (!srcId) {
+                        resetDragState();
+                        return;
+                      }
+                      const srcProg = config.programs.find((p) => p.id === srcId);
+                      if (srcProg && srcProg.categoryId !== cat.id) {
+                        setConfig((prev) => ({
+                          ...prev,
+                          programs: moveProgramToCategory(
+                            prev.programs,
+                            srcId,
+                            cat.id
+                          ),
+                        }));
+                        const progLabel =
+                          lang === 'ko' ? srcProg.nameKo : srcProg.nameEn;
+                        const catLabel = getCategoryDisplayName(cat, lang);
+                        showDndToast(
+                          `${progLabel} → ${catLabel} ${t.dragMovedToCategory}`
+                        );
+                      }
+                      resetDragState();
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                      isDropTarget
+                        ? 'ring-2 ring-cyan-500 bg-sky-100 dark:bg-sky-900/60 text-cyan-800 dark:text-cyan-200 font-semibold'
+                        : isSelected
+                        ? 'emboss-btn-primary text-white font-semibold'
+                        : 'emboss-btn text-slate-700 dark:text-slate-200 hover:text-blue-700 dark:hover:text-sky-300'
+                    }`}
+                  >
+                    <span>{getCategoryDisplayName(cat, lang)}</span>
+                    <span
+                      className={`tabular-nums text-[11px] font-bold px-1.5 py-0.5 rounded-full ${
+                        isSelected && !isDropTarget
+                          ? 'bg-white/20 text-white'
+                          : 'bg-slate-200/80 dark:bg-slate-700/80 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        <input
+          ref={jsonFileInputRef}
+          type="file"
+          accept=".json,application/json"
+          onChange={(e) => void handleImportJsonFile(e)}
+          className="hidden"
+          data-testid="import-json-file-input"
+        />
+
         {scanNotice && (
           <div className="max-w-[1400px] mx-auto px-4 sm:px-6 pb-2.5">
             <p className="text-xs text-blue-700 dark:text-blue-300 font-medium">
               {scanNotice}
+            </p>
+          </div>
+        )}
+
+        {backupNotice && (
+          <div
+            role="status"
+            data-testid="json-backup-notice"
+            className="max-w-[1400px] mx-auto px-4 sm:px-6 pb-2.5"
+          >
+            <p
+              className={`text-xs font-semibold ${
+                backupNotice.type === 'error'
+                  ? 'text-red-600 dark:text-red-400'
+                  : 'text-emerald-700 dark:text-emerald-400'
+              }`}
+            >
+              {backupNotice.message}
             </p>
           </div>
         )}
@@ -881,7 +1126,27 @@ export default function App() {
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleExportJson}
+                  data-testid="launcher-export-json-btn"
+                  className="emboss-btn inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-lg text-slate-800 dark:text-slate-100 whitespace-nowrap"
+                >
+                  <Download className="w-4 h-4" aria-hidden="true" />
+                  {t.exportJsonBtn}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleTriggerImportJson}
+                  data-testid="launcher-import-json-btn"
+                  className="emboss-btn inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-lg text-slate-800 dark:text-slate-100 whitespace-nowrap"
+                >
+                  <Upload className="w-4 h-4" aria-hidden="true" />
+                  {t.importJsonBtn}
+                </button>
+
                 <button
                   type="button"
                   onClick={() =>
@@ -1395,6 +1660,8 @@ export default function App() {
             }
             onDeleteProgram={handleDeleteProgram}
             onResetDefaults={handleResetDefaults}
+            onExportJson={handleExportJson}
+            onImportJson={handleTriggerImportJson}
           />
         )}
 
@@ -1450,6 +1717,7 @@ export default function App() {
           rootFolder={config.rootFolder}
           queue={installModal.queue}
           isRunning={installModal.isRunning}
+          runStartedAt={installModal.runStartedAt}
           installDelaySeconds={installDelaySeconds}
           delayRemainingSec={installModal.delayRemainingSec}
           onChangeInstallDelay={handleChangeInstallDelay}

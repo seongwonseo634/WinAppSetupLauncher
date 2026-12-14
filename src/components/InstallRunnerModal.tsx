@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -18,6 +18,8 @@ import {
   MIN_INSTALL_DELAY_SECONDS,
   analyzeSilentParameters,
   clampInstallDelaySeconds,
+  estimateBatchRemainingSeconds,
+  formatDurationLabel,
   shouldWaitBetweenInstalls,
 } from '../utils/launcherLogic';
 
@@ -29,6 +31,7 @@ interface InstallRunnerModalProps {
   rootFolder?: string;
   queue: InstallQueueItem[];
   isRunning: boolean;
+  runStartedAt?: number | null;
   installDelaySeconds: number;
   delayRemainingSec: number | null;
   onChangeInstallDelay: (seconds: number) => void;
@@ -47,6 +50,7 @@ export function InstallRunnerModal({
   rootFolder = 'D:\\Installers',
   queue,
   isRunning,
+  runStartedAt = null,
   installDelaySeconds,
   delayRemainingSec,
   onChangeInstallDelay,
@@ -57,8 +61,37 @@ export function InstallRunnerModal({
   const t = UI_COPY[lang];
   const [showLogPanel, setShowLogPanel] = useState(isDryRun);
   const [copiedLog, setCopiedLog] = useState(false);
+  const [fallbackStartedAt, setFallbackStartedAt] = useState<number>(() => Date.now());
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [finishedElapsedSec, setFinishedElapsedSec] = useState<number | null>(null);
+
+  const effectiveStartedAt = runStartedAt ?? fallbackStartedAt;
+
+  useEffect(() => {
+    if (isRunning && runStartedAt === null) {
+      setFallbackStartedAt(Date.now());
+    }
+    if (isRunning) {
+      setFinishedElapsedSec(null);
+      setNowMs(Date.now());
+    }
+  }, [isRunning, runStartedAt]);
+
+  useEffect(() => {
+    if (!isRunning) {
+      setFinishedElapsedSec((prev) =>
+        prev !== null ? prev : Math.max(0, Math.round((Date.now() - effectiveStartedAt) / 1000))
+      );
+      return;
+    }
+    const tickId = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 250);
+    return () => window.clearInterval(tickId);
+  }, [isRunning, effectiveStartedAt]);
 
   const completedCount = queue.filter((q) => q.status === 'completed').length;
+  const activeItem = queue.find((q) => q.status === 'running');
   const totalProgressSum = queue.reduce((sum, item) => {
     if (item.status === 'completed') return sum + 100;
     if (item.status === 'running') return sum + (item.progress ?? 35);
@@ -67,6 +100,21 @@ export function InstallRunnerModal({
   const pct = queue.length > 0 ? Math.round(totalProgressSum / queue.length) : 0;
   const isWaitingCooldown =
     isRunning && delayRemainingSec !== null && delayRemainingSec > 0;
+  const elapsedMs = Math.max(0, nowMs - effectiveStartedAt);
+  const elapsedSec = isRunning
+    ? Math.floor(elapsedMs / 1000)
+    : finishedElapsedSec ?? Math.floor(elapsedMs / 1000);
+
+  const estimatedRemainingSec = useMemo(() => {
+    if (!isRunning || queue.length === 0) return 0;
+    return estimateBatchRemainingSeconds({
+      queue,
+      elapsedMs,
+      installDelaySeconds,
+      delayRemainingSec,
+      isDryRun,
+    });
+  }, [isRunning, queue, elapsedMs, installDelaySeconds, delayRemainingSec, isDryRun]);
 
   const logLines = useMemo(() => {
     const lines: string[] = [];
@@ -191,22 +239,42 @@ export function InstallRunnerModal({
         </div>
 
         <div className="p-6 space-y-4 overflow-y-auto">
-          {/* Overall Program Installation Progress Bar */}
-          <div>
-            <div className="flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-300 mb-2 tabular-nums">
-              <span>
-                {isWaitingCooldown
-                  ? `${t.installDelayWaiting} (${delayRemainingSec}${t.installDelayUnit})`
-                  : isRunning
-                  ? t.installStatusRunning
-                  : isDryRun
-                  ? t.testRunDoneBadge
-                  : t.installAllDone}
+          {/* Animated Overall Installation Progress Bar + Remaining ETA */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-3 text-xs font-medium text-slate-600 dark:text-slate-300 tabular-nums">
+              <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                {isWaitingCooldown ? (
+                  <>
+                    <Hourglass className="w-3.5 h-3.5 text-amber-500 animate-pulse shrink-0" aria-hidden="true" />
+                    <span className="truncate text-amber-700 dark:text-amber-300 font-semibold">
+                      {t.installDelayWaiting} ({delayRemainingSec}
+                      {t.installDelayUnit})
+                    </span>
+                  </>
+                ) : isRunning ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 text-blue-600 dark:text-sky-400 animate-spin shrink-0" aria-hidden="true" />
+                    <span className="truncate">
+                      {t.installStatusRunning}
+                      {activeItem
+                        ? ` · ${lang === 'ko' ? activeItem.nameKo : activeItem.nameEn}`
+                        : ''}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                    <span className="truncate text-emerald-700 dark:text-emerald-300 font-semibold">
+                      {isDryRun ? t.testRunDoneBadge : t.installAllDone}
+                    </span>
+                  </>
+                )}
               </span>
-              <span className="font-semibold">
+              <span className="font-semibold shrink-0 text-slate-800 dark:text-slate-100">
                 {completedCount} / {queue.length} ({pct}%)
               </span>
             </div>
+
             <div
               role="progressbar"
               aria-label={t.installOverallProgressLabel}
@@ -214,16 +282,68 @@ export function InstallRunnerModal({
               aria-valuemax={100}
               aria-valuenow={pct}
               data-testid="overall-install-progressbar"
-              className="emboss-well h-3 rounded-full overflow-hidden p-0.5"
+              data-animated={isRunning ? 'true' : 'false'}
+              className="emboss-well h-4 rounded-full overflow-hidden p-0.5 relative"
             >
               <div
-                className={`h-full rounded-full transition-[width] duration-300 ease-out ${
-                  pct >= 100
+                className={`h-full rounded-full transition-[width] duration-300 ease-out relative overflow-hidden ${
+                  pct >= 100 && !isRunning
                     ? 'bg-gradient-to-r from-emerald-500 to-teal-500'
+                    : isWaitingCooldown
+                    ? 'bg-gradient-to-r from-amber-500 via-amber-400 to-orange-400'
                     : 'bg-gradient-to-r from-blue-600 via-sky-500 to-cyan-400'
                 }`}
-                style={{ width: `${pct}%` }}
-              />
+                style={{ width: `${Math.max(isRunning && pct === 0 ? 4 : 0, pct)}%` }}
+              >
+                {isRunning && (
+                  <>
+                    <span className="progress-stripes-anim" aria-hidden="true" />
+                    <span className="progress-sheen-anim" aria-hidden="true" />
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+              <span
+                data-testid="install-eta-display"
+                className="inline-flex items-center gap-1.5 font-medium"
+              >
+                <Clock
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    isRunning
+                      ? isWaitingCooldown
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-blue-600 dark:text-sky-400'
+                      : 'text-emerald-600 dark:text-emerald-400'
+                  }`}
+                  aria-hidden="true"
+                />
+                {isRunning ? (
+                  <>
+                    <span>{t.installEtaLabel}:</span>
+                    <span className="font-semibold text-slate-900 dark:text-slate-100">
+                      {queue.length === 0
+                        ? t.installEtaCalculating
+                        : `${formatDurationLabel(estimatedRemainingSec, lang)} ${t.installEtaRemainingSuffix}`}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span>{t.installCompletedInLabel}:</span>
+                    <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                      {formatDurationLabel(elapsedSec, lang)}
+                    </span>
+                  </>
+                )}
+              </span>
+
+              <span
+                data-testid="install-elapsed-display"
+                className="text-[11px] font-medium text-slate-500 dark:text-slate-400"
+              >
+                {t.installElapsedLabel} {formatDurationLabel(elapsedSec, lang)}
+              </span>
             </div>
           </div>
 

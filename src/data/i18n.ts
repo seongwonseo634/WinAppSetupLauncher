@@ -157,6 +157,18 @@ export const UI_COPY: Record<
     extractExeIconBtn: string;
     extractExeIconEmpty: string;
     restoreEmojiBtn: string;
+    quickFilterLabel: string;
+    installEtaLabel: string;
+    installEtaCalculating: string;
+    installEtaRemainingSuffix: string;
+    installElapsedLabel: string;
+    installCompletedInLabel: string;
+    exportJsonBtn: string;
+    importJsonBtn: string;
+    exportJsonNotice: string;
+    importJsonSuccess: string;
+    importJsonErrorInvalid: string;
+    importJsonErrorEmpty: string;
   }
 > = {
   ko: {
@@ -406,6 +418,18 @@ export const UI_COPY: Record<
     extractExeIconBtn: '.EXE 아이콘 추출',
     extractExeIconEmpty: '이 파일에서 추출 가능한 .EXE 아이콘을 찾지 못했습니다.',
     restoreEmojiBtn: '이모지 사용',
+    quickFilterLabel: '빠른 카테고리',
+    installEtaLabel: '남은 예상 시간',
+    installEtaCalculating: '계산 중...',
+    installEtaRemainingSuffix: '남음',
+    installElapsedLabel: '경과',
+    installCompletedInLabel: '총 소요 시간',
+    exportJsonBtn: 'JSON 내보내기',
+    importJsonBtn: 'JSON 가져오기',
+    exportJsonNotice: '전체 런처 구성(카테고리, 프로그램, 경로)을 JSON 백업 파일로 내보냈습니다.',
+    importJsonSuccess: 'JSON 구성을 성공적으로 가져왔습니다',
+    importJsonErrorInvalid: '올바른 WinAppSetup JSON 구성 파일이 아닙니다. 파일 형식과 구조를 확인하세요.',
+    importJsonErrorEmpty: '가져온 JSON 파일에 유효한 카테고리 정보가 없습니다.',
   },
   en: {
     appTitle: 'WinAppSetup',
@@ -654,5 +678,17 @@ export const UI_COPY: Record<
     extractExeIconBtn: 'Extract .EXE Icon',
     extractExeIconEmpty: 'No embedded .EXE icon was found in the selected file.',
     restoreEmojiBtn: 'Use Emoji',
+    quickFilterLabel: 'Quick Filter',
+    installEtaLabel: 'Est. Remaining',
+    installEtaCalculating: 'Calculating...',
+    installEtaRemainingSuffix: 'left',
+    installElapsedLabel: 'Elapsed',
+    installCompletedInLabel: 'Completed in',
+    exportJsonBtn: 'Export JSON',
+    importJsonBtn: 'Import JSON',
+    exportJsonNotice: 'Exported full launcher configuration (categories, programs, and paths) to JSON.',
+    importJsonSuccess: 'Imported launcher configuration from JSON',
+    importJsonErrorInvalid: 'Invalid WinAppSetup JSON configuration file. Please check the JSON format.',
+    importJsonErrorEmpty: 'The selected JSON file contains no valid categories.',
   },
 };

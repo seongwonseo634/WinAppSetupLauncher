@@ -11,8 +11,10 @@ import {
   clampInstallDelaySeconds,
   deleteCategoryAndPrograms,
   deriveScannedProgramName,
+  estimateBatchRemainingSeconds,
   extractProgramHints,
   filterPrograms,
+  formatDurationLabel,
   getCategoryDisplayName,
   getExeFullPath,
   getSelectedPrograms,
@@ -20,9 +22,11 @@ import {
   mergeScannedEntries,
   moveProgramToCategory,
   normalizeExeRelativePath,
+  parseLauncherBackupJson,
   pickBestExecutableFromList,
   reorderProgramRelative,
   scoreExecutableCandidate,
+  serializeLauncherBackupJson,
   setProgramsSelectionByIds,
   shouldWaitBetweenInstalls,
   SUGGESTED_CATEGORY_EMOJIS,
@@ -538,6 +542,23 @@ test('Windows .EXE generator and ZIP archive builder produce valid outputs', () 
   assert.ok(UI_COPY.en.switchRefHint.includes('DIE (Detect It Easy)'));
   assert.ok(!UI_COPY.ko.switchRefHint.includes('CMD'));
   assert.ok(!UI_COPY.en.switchRefHint.includes('Command Prompt'));
+  assert.ok(cs.includes('QuickFilterLabel'));
+  assert.ok(cs.includes('QuickFilterFlowPanel'));
+  assert.ok(cs.includes('RefreshQuickFilterPills'));
+  assert.ok(cs.includes('SwitchView'));
+  assert.strictEqual(UI_COPY.ko.quickFilterLabel, '빠른 카테고리');
+  assert.strictEqual(UI_COPY.en.quickFilterLabel, 'Quick Filter');
+  assert.ok(cs.includes('OverallEtaLabel'));
+  assert.ok(cs.includes('ComputeBatchEtaSeconds'));
+  assert.ok(cs.includes('FormatEtaDuration'));
+  assert.ok(cs.includes('IsAmber'));
+  assert.strictEqual(UI_COPY.ko.installEtaLabel, '남은 예상 시간');
+  assert.strictEqual(UI_COPY.en.installEtaLabel, 'Est. Remaining');
+  assert.ok(cs.includes('ExportJsonBtn'));
+  assert.ok(cs.includes('ImportJsonBtn'));
+  assert.ok(cs.includes('ExportConfigToJson'));
+  assert.ok(cs.includes('ImportConfigFromJson'));
+  assert.ok(cs.includes('BuildConfigPayloadSnapshot'));
   assert.ok(cs.includes('primaryResolvedById'));
   assert.ok(cs.includes('autoTopSub'));
   assert.ok(!cs.includes('idKw.Contains(idTokLeaf)'));
@@ -742,4 +763,122 @@ test('extractExeIconDataUrl extracts PNG RT_ICON via PE .rsrc headers and reject
   const dataUrl = extractExeIconDataUrl(buf);
   assert.ok(dataUrl && dataUrl.startsWith('data:image/png;base64,'));
 });
+
+test('estimateBatchRemainingSeconds and formatDurationLabel compute accurate batch ETAs', () => {
+  assert.strictEqual(formatDurationLabel(0, 'ko'), '0초');
+  assert.strictEqual(formatDurationLabel(45, 'en'), '45s');
+  assert.strictEqual(formatDurationLabel(75, 'ko'), '1분 15초');
+  assert.strictEqual(formatDurationLabel(75, 'en'), '1m 15s');
+  assert.strictEqual(formatDurationLabel(3660, 'ko'), '1시간 1분');
+  assert.strictEqual(formatDurationLabel(3600, 'en'), '1h');
+
+  const initialEta = estimateBatchRemainingSeconds({
+    queue: [
+      { status: 'running', progress: 20 },
+      { status: 'pending', progress: 0 },
+      { status: 'pending', progress: 0 },
+    ],
+    elapsedMs: 100,
+    installDelaySeconds: 5,
+    delayRemainingSec: null,
+  });
+  // 2 remaining pending gaps * 5s = 10s + ~2.8 work units * 0.7s -> ~12s
+  assert.ok(initialEta >= 11 && initialEta <= 14);
+
+  const cooldownEta = estimateBatchRemainingSeconds({
+    queue: [
+      { status: 'completed', progress: 100 },
+      { status: 'pending', progress: 0 },
+      { status: 'pending', progress: 0 },
+    ],
+    elapsedMs: 3200,
+    installDelaySeconds: 5,
+    delayRemainingSec: 3,
+  });
+  // 1 completed in ~1.2s active + 2 pending items (~2.4s) + 3s current cooldown + 5s next cooldown
+  assert.ok(cooldownEta >= 9 && cooldownEta <= 15);
+
+  const doneEta = estimateBatchRemainingSeconds({
+    queue: [
+      { status: 'completed', progress: 100 },
+      { status: 'completed', progress: 100 },
+    ],
+    elapsedMs: 4000,
+    installDelaySeconds: 3,
+    delayRemainingSec: null,
+  });
+  assert.strictEqual(doneEta, 0);
+});
+
+test('serializeLauncherBackupJson and parseLauncherBackupJson support full backup, PascalCase C# payloads, and validation errors', () => {
+  const json = serializeLauncherBackupJson(DEFAULT_LAUNCHER_CONFIG, {
+    defaultTheme: 'dark',
+    defaultLanguage: 'ko',
+    installDelaySeconds: 7,
+    useSilentArgs: false,
+  });
+
+  const roundTrip = parseLauncherBackupJson('\uFEFF' + json);
+  assert.strictEqual(roundTrip.ok, true);
+  if (roundTrip.ok) {
+    assert.strictEqual(roundTrip.config.rootFolder, DEFAULT_LAUNCHER_CONFIG.rootFolder);
+    assert.strictEqual(roundTrip.config.categories.length, DEFAULT_LAUNCHER_CONFIG.categories.length);
+    assert.strictEqual(roundTrip.config.programs.length, DEFAULT_LAUNCHER_CONFIG.programs.length);
+    assert.strictEqual(roundTrip.meta.defaultTheme, 'dark');
+    assert.strictEqual(roundTrip.meta.defaultLanguage, 'ko');
+    assert.strictEqual(roundTrip.meta.installDelaySeconds, 7);
+    assert.strictEqual(roundTrip.meta.useSilentArgs, false);
+  }
+
+  // PascalCase exported by WinAppSetupLauncher.exe JavaScriptSerializer
+  const csharpPayload = JSON.stringify({
+    rootFolder: 'E:\\Toolkit',
+    defaultTheme: 'light',
+    defaultLanguage: 'en',
+    installDelaySeconds: 4,
+    categories: [
+      {
+        Id: 'cat-custom',
+        Order: 1,
+        Emoji: '🧰',
+        FolderName: '1. Tools',
+        NameKo: '도구',
+        NameEn: 'Tools',
+      },
+    ],
+    programs: [
+      {
+        Id: 'prog-1',
+        CategoryId: 'missing-cat',
+        NameKo: 'CustomApp',
+        NameEn: 'CustomApp',
+        ExeName: 'Sub/Setup.exe',
+        SilentArgs: '/S',
+        Checked: true,
+      },
+    ],
+  });
+  const importedCsharp = parseLauncherBackupJson(csharpPayload);
+  assert.strictEqual(importedCsharp.ok, true);
+  if (importedCsharp.ok) {
+    assert.strictEqual(importedCsharp.config.rootFolder, 'E:\\Toolkit');
+    assert.strictEqual(importedCsharp.config.categories[0].id, 'cat-custom');
+    assert.strictEqual(importedCsharp.config.programs[0].categoryId, 'cat-custom');
+    assert.strictEqual(importedCsharp.config.programs[0].exeName, 'Sub\\Setup.exe');
+    assert.strictEqual(importedCsharp.config.programs[0].checked, true);
+  }
+
+  const badJson = parseLauncherBackupJson('{not valid json');
+  assert.deepStrictEqual(badJson, { ok: false, reason: 'invalid_json' });
+
+  const badSchema = parseLauncherBackupJson(JSON.stringify({ hello: 'world' }));
+  assert.deepStrictEqual(badSchema, { ok: false, reason: 'invalid_schema' });
+
+  const emptyCatalog = parseLauncherBackupJson(
+    JSON.stringify({ rootFolder: 'D:\\Installers', categories: [], programs: [] })
+  );
+  assert.deepStrictEqual(emptyCatalog, { ok: false, reason: 'empty_catalog' });
+});
+
+
 

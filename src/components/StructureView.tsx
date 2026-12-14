@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   Check,
   Copy,
+  Download,
   FileCode2,
   FolderOpen,
   FolderPlus,
@@ -9,6 +10,7 @@ import {
   Plus,
   RotateCcw,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import type { CategoryFolder, Language, LauncherConfig, ProgramItem } from '../types/launcher';
 import { UI_COPY } from '../data/i18n';
@@ -25,6 +27,8 @@ interface StructureViewProps {
   onEditProgram: (prog: ProgramItem) => void;
   onDeleteProgram: (progId: string) => void;
   onResetDefaults: () => void;
+  onExportJson: () => void;
+  onImportJson: () => void;
 }
 
 export function StructureView({
@@ -37,6 +41,8 @@ export function StructureView({
   onEditProgram,
   onDeleteProgram,
   onResetDefaults,
+  onExportJson,
+  onImportJson,
 }: StructureViewProps) {
   const t = UI_COPY[lang];
   const [copied, setCopied] = useState(false);
@@ -96,6 +102,26 @@ export function StructureView({
               <Copy className="w-3.5 h-3.5" aria-hidden="true" />
             )}
             {copied ? t.structureCopied : t.structureCopyBatBtn}
+          </button>
+
+          <button
+            type="button"
+            onClick={onExportJson}
+            data-testid="structure-export-json-btn"
+            className="emboss-btn inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg text-slate-800 dark:text-slate-100 whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+            {t.exportJsonBtn}
+          </button>
+
+          <button
+            type="button"
+            onClick={onImportJson}
+            data-testid="structure-import-json-btn"
+            className="emboss-btn inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg text-slate-800 dark:text-slate-100 whitespace-nowrap"
+          >
+            <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+            {t.importJsonBtn}
           </button>
 
           <button

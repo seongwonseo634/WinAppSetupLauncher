@@ -180,10 +180,13 @@ namespace WinAppSetupLauncher
 
     public class ConfigPayload
     {
+        public string schema { get; set; }
+        public string exportedAt { get; set; }
         public string rootFolder { get; set; }
         public string defaultTheme { get; set; }
         public string defaultLanguage { get; set; }
         public int installDelaySeconds { get; set; }
+        public bool? useSilentArgs { get; set; }
         public List<CategoryDef> categories { get; set; }
         public List<ProgramDef> programs { get; set; }
     }
@@ -1157,6 +1160,7 @@ ${emojiInitLines}
     {
         public ThemePalette Palette;
         public bool IsEmerald;
+        public bool IsAmber;
         public bool IsError;
         public bool IsIndeterminate;
         public int Radius = 5;
@@ -1239,12 +1243,16 @@ ${emojiInitLines}
                         ? Color.FromArgb(244, 63, 94)
                         : (IsEmerald
                             ? (Palette != null ? Palette.EmeraldTop : Color.FromArgb(16, 185, 129))
-                            : (Palette != null ? Palette.PrimaryTop : Color.FromArgb(14, 165, 233)));
+                            : (IsAmber
+                                ? Color.FromArgb(245, 158, 11)
+                                : (Palette != null ? Palette.PrimaryTop : Color.FromArgb(14, 165, 233))));
                     Color epbBotCol = IsError
                         ? Color.FromArgb(225, 29, 72)
                         : (IsEmerald
                             ? (Palette != null ? Palette.EmeraldBottom : Color.FromArgb(5, 150, 105))
-                            : (Palette != null ? Palette.PrimaryBottom : Color.FromArgb(37, 99, 235)));
+                            : (IsAmber
+                                ? Color.FromArgb(217, 119, 6)
+                                : (Palette != null ? Palette.PrimaryBottom : Color.FromArgb(37, 99, 235))));
                     using (var epbFillBrush = new LinearGradientBrush(
                         new Rectangle(epbFillRect.X - 1, epbFillRect.Y, Math.Max(4, epbFillRect.Width + 2), epbFillRect.Height),
                         epbTopCol,
@@ -1258,19 +1266,41 @@ ${emojiInitLines}
                         }
                     }
 
-                    if (IsIndeterminate && _value > 0 && _value < _maximum && epbFillW > 18)
+                    if (IsIndeterminate && _value > 0 && epbFillW > 12)
                     {
-                        float epbShimmerPos = (_pulsePhase % 100) / 100f;
-                        int epbShimmerX = epbFillRect.Left + (int)Math.Round((epbFillW + 24) * epbShimmerPos) - 24;
-                        Rectangle epbShimmerRect = new Rectangle(epbShimmerX, epbFillRect.Top, 28, epbFillRect.Height);
-                        using (var epbShimmerBrush = new LinearGradientBrush(
-                            epbShimmerRect,
-                            Color.FromArgb(0, 255, 255, 255),
-                            Color.FromArgb(95, 255, 255, 255),
-                            LinearGradientMode.Horizontal))
+                        using (var epbFillClipPath = GdiHelper.RoundedRect(epbFillRect, Radius))
                         {
-                            epbShimmerBrush.WrapMode = WrapMode.TileFlipXY;
-                            e.Graphics.FillRectangle(epbShimmerBrush, Rectangle.Intersect(epbFillRect, epbShimmerRect));
+                            e.Graphics.SetClip(epbFillClipPath);
+                            int epbStripeStep = 14;
+                            int epbStripeShift = (_pulsePhase / 2) % epbStripeStep;
+                            using (var epbStripePen = new Pen(Color.FromArgb(52, 255, 255, 255), 5f))
+                            {
+                                for (int epbSx = epbFillRect.Left - epbFillRect.Height - epbStripeStep + epbStripeShift; epbSx < epbFillRect.Right + epbFillRect.Height; epbSx += epbStripeStep)
+                                {
+                                    e.Graphics.DrawLine(
+                                        epbStripePen,
+                                        epbSx,
+                                        epbFillRect.Bottom + 2,
+                                        epbSx + epbFillRect.Height + 4,
+                                        epbFillRect.Top - 2
+                                    );
+                                }
+                            }
+                            if (epbFillW > 20)
+                            {
+                                float epbShimmerPos = (_pulsePhase % 100) / 100f;
+                                int epbShimmerX = epbFillRect.Left + (int)Math.Round((epbFillW + 32) * epbShimmerPos) - 32;
+                                Rectangle epbShimmerRect = new Rectangle(epbShimmerX, epbFillRect.Top, 36, epbFillRect.Height);
+                                using (var epbShimmerBrush = new LinearGradientBrush(
+                                    epbShimmerRect,
+                                    Color.FromArgb(0, 255, 255, 255),
+                                    Color.FromArgb(105, 255, 255, 255),
+                                    LinearGradientMode.Horizontal))
+                                {
+                                    epbShimmerBrush.WrapMode = WrapMode.TileFlipXY;
+                                    e.Graphics.FillRectangle(epbShimmerBrush, Rectangle.Intersect(epbFillRect, epbShimmerRect));
+                                }
+                            }
                         }
                     }
                     e.Graphics.ResetClip();
@@ -1321,6 +1351,7 @@ ${emojiInitLines}
         private Label OverallValueLabel;
         private EmbossedProgressBar OverallBar;
         private Label DelayStatusLabel;
+        private Label OverallEtaLabel;
         private Panel EntriesHostPanel;
         private Panel LogHostPanel;
         private EmbossedPanel LogCard;
@@ -1340,6 +1371,9 @@ ${emojiInitLines}
         private int ActiveQueueIdx = -1;
         private int PulseTickCounter = 0;
         private bool IsClosingRequested = false;
+        private bool IsBatchFinished = false;
+        private int CooldownRemainSec = 0;
+        private DateTime RunStartedAtUtc = DateTime.UtcNow;
 
         public int InstalledCount { get; private set; }
         public int WarnCount { get; private set; }
@@ -1530,10 +1564,10 @@ ${emojiInitLines}
             OverallBar = new EmbossedProgressBar
             {
                 Left = 14,
-                Top = 34,
+                Top = 33,
                 Width = 664,
-                Height = 13,
-                Radius = 5,
+                Height = 15,
+                Radius = 6,
                 Maximum = 100,
                 Value = 0,
                 Palette = DlgPalette
@@ -1542,7 +1576,7 @@ ${emojiInitLines}
             {
                 Left = 14,
                 Top = 53,
-                Width = 664,
+                Width = 376,
                 Height = 18,
                 Font = DlgSmallBoldFont,
                 BackColor = DlgPalette.Surface,
@@ -1551,7 +1585,19 @@ ${emojiInitLines}
                     ? (DlgIsKorean ? "테스트 로그 시뮬레이션 준비 중..." : "Preparing dry-run log simulation...")
                     : (DlgIsKorean ? "실행 준비 중..." : "Preparing installer queue...")
             };
-            OverallCard.Controls.AddRange(new Control[] { OverallCaptionLabel, OverallValueLabel, OverallBar, DelayStatusLabel });
+            OverallEtaLabel = new Label
+            {
+                Left = 396,
+                Top = 53,
+                Width = 282,
+                Height = 18,
+                TextAlign = ContentAlignment.MiddleRight,
+                Font = DlgSmallBoldFont,
+                BackColor = DlgPalette.Surface,
+                ForeColor = DlgPalette.FgSecondary,
+                Text = DlgIsKorean ? "남은 예상 시간: 계산 중..." : "Est. remaining: Calculating..."
+            };
+            OverallCard.Controls.AddRange(new Control[] { OverallCaptionLabel, OverallValueLabel, OverallBar, DelayStatusLabel, OverallEtaLabel });
             overallHost.Controls.Add(OverallCard);
 
             EntriesHostPanel = new Panel
@@ -1817,10 +1863,77 @@ ${emojiInitLines}
                                 ? string.Format("설치 중... {0}%", activeEntry.ProgressPercent)
                                 : string.Format("Running... {0}%", activeEntry.ProgressPercent));
                     }
-                    OverallBar.PulsePhase = PulseTickCounter * 4;
+                }
+            }
+            if (!IsBatchFinished)
+            {
+                OverallBar.PulsePhase = PulseTickCounter * 4;
+                if (PulseTickCounter % 4 == 0)
+                {
                     UpdateOverallProgressUi();
                 }
             }
+        }
+
+        private static string FormatEtaDuration(int etaSec, bool isKor)
+        {
+            int safeEta = Math.Max(0, etaSec);
+            int etaH = safeEta / 3600;
+            int etaM = (safeEta % 3600) / 60;
+            int etaS = safeEta % 60;
+            if (isKor)
+            {
+                if (etaH > 0) return etaM > 0 ? string.Format("{0}시간 {1}분", etaH, etaM) : string.Format("{0}시간", etaH);
+                if (etaM > 0) return etaS > 0 ? string.Format("{0}분 {1}초", etaM, etaS) : string.Format("{0}분", etaM);
+                return string.Format("{0}초", etaS);
+            }
+            if (etaH > 0) return etaM > 0 ? string.Format("{0}h {1}m", etaH, etaM) : string.Format("{0}h", etaH);
+            if (etaM > 0) return etaS > 0 ? string.Format("{0}m {1}s", etaM, etaS) : string.Format("{0}m", etaM);
+            return string.Format("{0}s", etaS);
+        }
+
+        private int ComputeBatchEtaSeconds()
+        {
+            if (Entries.Count == 0) return 0;
+            int etaDone = 0;
+            int etaPending = 0;
+            int etaRunPct = -1;
+            for (int etaIdx = 0; etaIdx < Entries.Count; etaIdx++)
+            {
+                InstallQueueEntry etaEntry = Entries[etaIdx];
+                if (etaEntry.Status == "completed" || etaEntry.Status == "error") etaDone++;
+                else if (etaEntry.Status == "running") etaRunPct = Math.Max(0, Math.Min(98, etaEntry.ProgressPercent));
+                else etaPending++;
+            }
+            bool etaWaiting = CooldownRemainSec > 0;
+            if (etaDone >= Entries.Count && !etaWaiting) return 0;
+
+            double elapsedMsTotal = Math.Max(0.0, (DateTime.UtcNow - RunStartedAtUtc).TotalMilliseconds);
+            int remDelaySec = etaWaiting
+                ? CooldownRemainSec + Math.Max(0, etaPending - 1) * DelaySeconds
+                : etaPending * DelaySeconds;
+            int fullGaps = etaWaiting
+                ? Math.Max(0, etaDone - 1)
+                : (etaRunPct >= 0 ? etaDone : Math.Max(0, etaDone - 1));
+            int partWait = etaWaiting ? Math.Max(0, DelaySeconds - CooldownRemainSec) : 0;
+            double activeElapsedMs = Math.Max(0.0, elapsedMsTotal - (fullGaps * DelaySeconds + partWait) * 1000.0);
+
+            double runFrac = etaRunPct >= 0 ? Math.Min(0.95, Math.Max(0.05, etaRunPct / 100.0)) : 0.0;
+            double doneUnits = etaDone + runFrac;
+            double remUnits = etaPending + (etaRunPct >= 0 ? 1.0 - runFrac : 0.0);
+
+            double msPerUnit = IsDryRun ? 220.0 : 4000.0;
+            if (etaDone >= 1 && activeElapsedMs >= 200.0)
+            {
+                msPerUnit = activeElapsedMs / Math.Max((double)etaDone, doneUnits);
+            }
+            else if (doneUnits >= 0.45 && activeElapsedMs >= 300.0)
+            {
+                msPerUnit = activeElapsedMs / doneUnits;
+            }
+            double totalRemSec = (remUnits * msPerUnit) / 1000.0 + remDelaySec;
+            if (totalRemSec <= 0.0) return 0;
+            return Math.Max(1, (int)Math.Ceiling(totalRemSec));
         }
 
         private void UpdateOverallProgressUi()
@@ -1829,6 +1942,7 @@ ${emojiInitLines}
             {
                 OverallBar.Value = 100;
                 OverallValueLabel.Text = "0 / 0 (100%)";
+                OverallEtaLabel.Text = DlgIsKorean ? "완료" : "Done";
                 return;
             }
             int doneTotal = 0;
@@ -1849,10 +1963,30 @@ ${emojiInitLines}
             int pctTotal = (int)Math.Round(sumProg / (double)Entries.Count);
             OverallBar.Value = Math.Max(0, Math.Min(100, pctTotal));
             OverallValueLabel.Text = string.Format("{0} / {1} ({2}%)", doneTotal, Entries.Count, pctTotal);
+
+            int elapsedWholeSec = Math.Max(0, (int)Math.Floor((DateTime.UtcNow - RunStartedAtUtc).TotalSeconds));
+            if (IsBatchFinished)
+            {
+                OverallEtaLabel.ForeColor = DlgPalette.AccentEmerald;
+                OverallEtaLabel.Text = DlgIsKorean
+                    ? string.Format("총 소요 시간: {0}", FormatEtaDuration(elapsedWholeSec, true))
+                    : string.Format("Completed in: {0}", FormatEtaDuration(elapsedWholeSec, false));
+            }
+            else
+            {
+                int etaSec = ComputeBatchEtaSeconds();
+                OverallEtaLabel.ForeColor = CooldownRemainSec > 0 ? DlgPalette.AccentAmber : DlgPalette.AccentBlue;
+                OverallEtaLabel.Text = DlgIsKorean
+                    ? string.Format("남은 예상 시간: {0} 남음 · 경과 {1}", FormatEtaDuration(etaSec, true), FormatEtaDuration(elapsedWholeSec, true))
+                    : string.Format("Est. remaining: {0} left · Elapsed {1}", FormatEtaDuration(etaSec, false), FormatEtaDuration(elapsedWholeSec, false));
+            }
         }
 
         private async Task ExecuteQueueAsync()
         {
+            RunStartedAtUtc = DateTime.UtcNow;
+            IsBatchFinished = false;
+            CooldownRemainSec = 0;
             if (RunnerPulseTimer != null) RunnerPulseTimer.Start();
 
             AppendRunLog(string.Format(
@@ -2000,43 +2134,57 @@ ${emojiInitLines}
                 }
 
                 ActiveQueueIdx = -1;
+                CooldownRemainSec = 0;
+                OverallBar.IsAmber = false;
+                OverallBar.IsIndeterminate = true;
                 UpdateOverallProgressUi();
 
                 if (!IsClosingRequested && qIdx < Entries.Count - 1 && DelaySeconds > 0)
                 {
-                    OverallBar.IsIndeterminate = false;
+                    OverallBar.IsIndeterminate = true;
+                    OverallBar.IsAmber = true;
                     AppendRunLog(DlgIsKorean
                         ? string.Format("  [WAIT]    다음 설치 전 지연 대기: {0}초", DelaySeconds)
                         : string.Format("  [WAIT]    Inter-install delay: {0}s", DelaySeconds));
                     if (IsDryRun)
                     {
+                        CooldownRemainSec = DelaySeconds;
                         DelayStatusLabel.ForeColor = DlgPalette.AccentAmber;
                         DelayStatusLabel.Text = DlgIsKorean
                             ? string.Format("설치 지연 {0}초 대기 시뮬레이션", DelaySeconds)
                             : string.Format("Simulating {0}s inter-install delay", DelaySeconds);
+                        UpdateOverallProgressUi();
                         await Task.Run(() => System.Threading.Thread.Sleep(150));
+                        CooldownRemainSec = 0;
                     }
                     else
                     {
                         for (int wSec = DelaySeconds; wSec > 0; wSec--)
                         {
                             if (IsClosingRequested) break;
+                            CooldownRemainSec = wSec;
                             DelayStatusLabel.ForeColor = DlgPalette.AccentAmber;
                             DelayStatusLabel.Text = DlgIsKorean
                                 ? string.Format("다음 설치 전 정리 대기 중... ({0}초)", wSec)
                                 : string.Format("Cleanup wait before next install... ({0}s)", wSec);
+                            UpdateOverallProgressUi();
                             await Task.Run(() => System.Threading.Thread.Sleep(1000));
                         }
+                        CooldownRemainSec = 0;
                     }
+                    OverallBar.IsAmber = false;
                 }
             }
 
+            IsBatchFinished = true;
+            CooldownRemainSec = 0;
             if (RunnerPulseTimer != null)
             {
                 RunnerPulseTimer.Stop();
             }
             if (IsClosingRequested) return;
 
+            OverallBar.IsAmber = false;
             OverallBar.IsIndeterminate = false;
             OverallBar.IsEmerald = (MissingNames.Count == 0 && WarnCount == 0);
             OverallBar.IsError = (MissingNames.Count > 0 && InstalledCount == 0);
@@ -2106,7 +2254,10 @@ ${emojiInitLines}
         private Label TitleLabel;
         private EmbossedButton NavLauncherBtn;
         private EmbossedButton NavHelpBtn;
+        private EmbossedButton ExportJsonBtn;
+        private EmbossedButton ImportJsonBtn;
         private EmbossedButton HeaderInstallBtn;
+        private bool InitialUseSilentArgs = true;
 
         private Panel ToolbarPanel;
         private Label PathLabel;
@@ -2122,6 +2273,8 @@ ${emojiInitLines}
         private EmbossedButton AddProgramBtn;
         private EmbossedButton LangBtn;
         private EmbossedButton ThemeBtn;
+        private Label QuickFilterLabel;
+        private FlowLayoutPanel QuickFilterFlowPanel;
 
         private Panel MainHostPanel;
         private Panel LauncherViewPanel;
@@ -2222,6 +2375,8 @@ ${emojiInitLines}
                             IsKorean = data.defaultLanguage == "ko";
                         if (data.installDelaySeconds >= 0 && data.installDelaySeconds <= 60)
                             InstallDelaySeconds = data.installDelaySeconds;
+                        if (data.useSilentArgs.HasValue)
+                            InitialUseSilentArgs = data.useSilentArgs.Value;
                         BaseInstallerDir = DetectBestInitialRoot(data.rootFolder);
                         return;
                     }
@@ -2234,24 +2389,219 @@ ${progInitLines}
             BaseInstallerDir = DetectBestInitialRoot("${escapeCSharp(config.rootFolder || '.\\\\Installers')}");
         }
 
+        private ConfigPayload BuildConfigPayloadSnapshot()
+        {
+            return new ConfigPayload
+            {
+                schema = "winappsetup-config-v1",
+                exportedAt = DateTime.UtcNow.ToString("o"),
+                rootFolder = BaseInstallerDir,
+                defaultTheme = IsDark ? "dark" : "light",
+                defaultLanguage = IsKorean ? "ko" : "en",
+                installDelaySeconds = InstallDelaySeconds,
+                useSilentArgs = (SilentCheck != null) ? SilentCheck.Checked : InitialUseSilentArgs,
+                categories = Categories.OrderBy(c => c.Order).ToList(),
+                programs = Programs
+            };
+        }
+
         private void SaveCatalog()
         {
             try
             {
                 string cfgPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "launcher-config.json");
-                var payload = new ConfigPayload
-                {
-                    rootFolder = BaseInstallerDir,
-                    defaultTheme = IsDark ? "dark" : "light",
-                    defaultLanguage = IsKorean ? "ko" : "en",
-                    installDelaySeconds = InstallDelaySeconds,
-                    categories = Categories,
-                    programs = Programs
-                };
-                var js = new JavaScriptSerializer();
+                var payload = BuildConfigPayloadSnapshot();
+                var js = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
                 File.WriteAllText(cfgPath, js.Serialize(payload), Encoding.UTF8);
             }
             catch { }
+        }
+
+        private void ExportConfigToJson()
+        {
+            using (var expDlg = new SaveFileDialog())
+            {
+                expDlg.Title = IsKorean ? "런처 구성 JSON 백업 내보내기" : "Export Launcher Config JSON";
+                expDlg.Filter = IsKorean ? "JSON 구성 파일 (*.json)|*.json|모든 파일 (*.*)|*.*" : "JSON config files (*.json)|*.json|All files (*.*)|*.*";
+                expDlg.DefaultExt = "json";
+                expDlg.FileName = "WinAppSetup_Backup_" + DateTime.Now.ToString("yyyy-MM-dd") + ".json";
+                if (expDlg.ShowDialog(this) != DialogResult.OK) return;
+
+                try
+                {
+                    var expPayload = BuildConfigPayloadSnapshot();
+                    var expJs = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
+                    File.WriteAllText(expDlg.FileName, expJs.Serialize(expPayload), Encoding.UTF8);
+                    string expMsg = IsKorean
+                        ? string.Format("전체 구성(서브폴더 {0}개, 프로그램 {1}개)을 JSON 파일로 저장했습니다.\\r\\n{2}", Categories.Count, Programs.Count, expDlg.FileName)
+                        : string.Format("Exported {0} subfolder(s) and {1} program(s) to:\\r\\n{2}", Categories.Count, Programs.Count, expDlg.FileName);
+                    if (StatusLabel != null)
+                    {
+                        StatusLabel.ForeColor = Palette.AccentEmerald;
+                        StatusLabel.Text = IsKorean ? "JSON 구성 내보내기 완료" : "JSON config exported";
+                    }
+                    ShowStyledAlertDialog(this, IsKorean ? "JSON 내보내기 완료" : "JSON Export Complete", expMsg);
+                }
+                catch (Exception expEx)
+                {
+                    ShowStyledAlertDialog(this, IsKorean ? "내보내기 오류" : "Export Error", expEx.Message);
+                }
+            }
+        }
+
+        private void ImportConfigFromJson()
+        {
+            using (var impDlg = new OpenFileDialog())
+            {
+                impDlg.Title = IsKorean ? "런처 구성 JSON 백업 가져오기" : "Import Launcher Config JSON";
+                impDlg.Filter = IsKorean ? "JSON 구성 파일 (*.json)|*.json|모든 파일 (*.*)|*.*" : "JSON config files (*.json)|*.json|All files (*.*)|*.*";
+                if (impDlg.ShowDialog(this) != DialogResult.OK) return;
+
+                try
+                {
+                    string impRawText = File.ReadAllText(impDlg.FileName, Encoding.UTF8).TrimStart('\\uFEFF').Trim();
+                    var impJs = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
+                    var impData = impJs.Deserialize<ConfigPayload>(impRawText);
+                    if (impData == null || impData.categories == null || impData.programs == null || impData.categories.Count == 0)
+                    {
+                        ShowStyledAlertDialog(
+                            this,
+                            IsKorean ? "가져오기 실패" : "Import Failed",
+                            IsKorean
+                                ? "올바른 WinAppSetup JSON 구성 파일이 아닙니다. categories 및 programs 항목을 확인하세요."
+                                : "Invalid WinAppSetup JSON config file. Expected categories and programs arrays."
+                        );
+                        return;
+                    }
+
+                    var impCats = new List<CategoryDef>();
+                    var impCatIds = new HashSet<string>(StringComparer.Ordinal);
+                    int impOrd = 1;
+                    foreach (var impCat in impData.categories.OrderBy(x => x.Order))
+                    {
+                        if (impCat == null) continue;
+                        string impCid = string.IsNullOrWhiteSpace(impCat.Id) ? ("cat-imp-" + impOrd) : impCat.Id.Trim();
+                        while (impCatIds.Contains(impCid)) impCid = impCid + "-" + impOrd;
+                        impCatIds.Add(impCid);
+
+                        string impCFolder = string.IsNullOrWhiteSpace(impCat.FolderName)
+                            ? (impOrd + ". " + (string.IsNullOrWhiteSpace(impCat.NameKo) ? (impCat.NameEn ?? "Folder") : impCat.NameKo))
+                            : impCat.FolderName.Trim();
+                        impCats.Add(new CategoryDef
+                        {
+                            Id = impCid,
+                            Order = impCat.Order > 0 ? impCat.Order : impOrd,
+                            Emoji = string.IsNullOrWhiteSpace(impCat.Emoji) ? "\\ud83d\\udcc1" : impCat.Emoji.Trim(),
+                            FolderName = impCFolder,
+                            NameKo = string.IsNullOrWhiteSpace(impCat.NameKo) ? (string.IsNullOrWhiteSpace(impCat.NameEn) ? impCFolder : impCat.NameEn) : impCat.NameKo.Trim(),
+                            NameEn = string.IsNullOrWhiteSpace(impCat.NameEn) ? (string.IsNullOrWhiteSpace(impCat.NameKo) ? impCFolder : impCat.NameKo) : impCat.NameEn.Trim(),
+                            DescriptionKo = impCat.DescriptionKo ?? "",
+                            DescriptionEn = impCat.DescriptionEn ?? ""
+                        });
+                        impOrd++;
+                    }
+
+                    if (impCats.Count == 0)
+                    {
+                        ShowStyledAlertDialog(
+                            this,
+                            IsKorean ? "가져오기 실패" : "Import Failed",
+                            IsKorean ? "가져온 JSON에 유효한 카테고리가 없습니다." : "The JSON file contains no valid categories."
+                        );
+                        return;
+                    }
+
+                    string impFallbackCatId = impCats[0].Id;
+                    var impProgs = new List<ProgramDef>();
+                    var impProgIds = new HashSet<string>(StringComparer.Ordinal);
+                    int impPIdx = 1;
+                    foreach (var impProg in impData.programs)
+                    {
+                        if (impProg == null) continue;
+                        string impExe = NormalizeRelPath(impProg.ExeName ?? "");
+                        if (string.IsNullOrWhiteSpace(impExe) && string.IsNullOrWhiteSpace(impProg.NameKo) && string.IsNullOrWhiteSpace(impProg.NameEn))
+                        {
+                            continue;
+                        }
+                        string impPid = string.IsNullOrWhiteSpace(impProg.Id) ? ("prog-imp-" + impPIdx) : impProg.Id.Trim();
+                        while (impProgIds.Contains(impPid)) impPid = impPid + "-" + impPIdx;
+                        impProgIds.Add(impPid);
+
+                        string impTargetCat = (!string.IsNullOrWhiteSpace(impProg.CategoryId) && impCatIds.Contains(impProg.CategoryId.Trim()))
+                            ? impProg.CategoryId.Trim()
+                            : impFallbackCatId;
+
+                        impProgs.Add(new ProgramDef
+                        {
+                            Id = impPid,
+                            CategoryId = impTargetCat,
+                            Emoji = string.IsNullOrWhiteSpace(impProg.Emoji) ? "\\u2699\\ufe0f" : impProg.Emoji.Trim(),
+                            NameKo = string.IsNullOrWhiteSpace(impProg.NameKo) ? (string.IsNullOrWhiteSpace(impProg.NameEn) ? impExe : impProg.NameEn) : impProg.NameKo.Trim(),
+                            NameEn = string.IsNullOrWhiteSpace(impProg.NameEn) ? (string.IsNullOrWhiteSpace(impProg.NameKo) ? impExe : impProg.NameKo) : impProg.NameEn.Trim(),
+                            ExeName = impExe,
+                            SilentArgs = (impProg.SilentArgs ?? "").Trim(),
+                            DescriptionKo = impProg.DescriptionKo ?? "",
+                            DescriptionEn = impProg.DescriptionEn ?? "",
+                            Checked = impProg.Checked,
+                            UseFileIcon = impProg.UseFileIcon,
+                            IsAutoScanned = impProg.IsAutoScanned,
+                            PreferEmojiOnly = impProg.PreferEmojiOnly
+                        });
+                        impPIdx++;
+                    }
+
+                    Categories.Clear();
+                    Categories.AddRange(impCats);
+                    Programs.Clear();
+                    Programs.AddRange(impProgs);
+                    ActiveCategoryId = "all";
+                    ResolvedPathCache.Clear();
+
+                    if (!string.IsNullOrWhiteSpace(impData.rootFolder))
+                    {
+                        BaseInstallerDir = DetectBestInitialRoot(impData.rootFolder.Trim());
+                        if (PathBox != null) PathBox.Text = BaseInstallerDir;
+                    }
+                    if (!string.IsNullOrWhiteSpace(impData.defaultTheme))
+                        IsDark = impData.defaultTheme == "dark";
+                    if (!string.IsNullOrWhiteSpace(impData.defaultLanguage))
+                        IsKorean = impData.defaultLanguage == "ko";
+                    if (impData.installDelaySeconds >= 0 && impData.installDelaySeconds <= 60)
+                    {
+                        InstallDelaySeconds = impData.installDelaySeconds;
+                        if (DelayUpDown != null) DelayUpDown.Value = InstallDelaySeconds;
+                    }
+                    if (impData.useSilentArgs.HasValue && SilentCheck != null)
+                    {
+                        SilentCheck.Checked = impData.useSilentArgs.Value;
+                    }
+
+                    SaveCatalog();
+                    ApplyThemeAndLanguage();
+                    ScanDiskFolders(true);
+                    RefreshCategories();
+                    RefreshGrid();
+                    RebuildHelpView();
+
+                    string impOkMsg = IsKorean
+                        ? string.Format("JSON 구성 가져오기 완료: 서브폴더 {0}개, 프로그램 {1}개가 적용되었습니다.", Categories.Count, Programs.Count)
+                        : string.Format("Imported {0} subfolder(s) and {1} program(s) from JSON.", Categories.Count, Programs.Count);
+                    if (StatusLabel != null)
+                    {
+                        StatusLabel.ForeColor = Palette.AccentEmerald;
+                        StatusLabel.Text = impOkMsg;
+                    }
+                    ShowStyledAlertDialog(this, IsKorean ? "JSON 가져오기 완료" : "JSON Import Complete", impOkMsg);
+                }
+                catch (Exception impEx)
+                {
+                    ShowStyledAlertDialog(
+                        this,
+                        IsKorean ? "가져오기 오류" : "Import Error",
+                        (IsKorean ? "JSON 파일을 읽는 중 오류가 발생했습니다: " : "Failed to parse JSON config: ") + impEx.Message
+                    );
+                }
+            }
         }
 
         private string GetCategoryLabel(CategoryDef c)
@@ -2296,8 +2646,14 @@ ${progInitLines}
             NavLauncherBtn = new EmbossedButton { Left = 330, Top = 15, Width = 132, Height = 36, Variant = 6, Font = BoldUiFont };
             NavLauncherBtn.Click += (s, e) => SwitchView(false);
 
-            NavHelpBtn = new EmbossedButton { Left = 472, Top = 15, Width = 118, Height = 36, Variant = 2, Font = BoldUiFont, Radius = 9 };
+            NavHelpBtn = new EmbossedButton { Left = 472, Top = 15, Width = 114, Height = 36, Variant = 2, Font = BoldUiFont, Radius = 9 };
             NavHelpBtn.Click += (s, e) => SwitchView(true);
+
+            ExportJsonBtn = new EmbossedButton { Left = 594, Top = 15, Width = 120, Height = 36, Variant = 0, Font = BoldUiFont, Radius = 9, IconEmoji = "\\ud83d\\udcbe", IconSize = 14 };
+            ExportJsonBtn.Click += (s, e) => ExportConfigToJson();
+
+            ImportJsonBtn = new EmbossedButton { Left = 720, Top = 15, Width = 120, Height = 36, Variant = 0, Font = BoldUiFont, Radius = 9, IconEmoji = "\\ud83d\\udcc2", IconSize = 14 };
+            ImportJsonBtn.Click += (s, e) => ImportConfigFromJson();
 
             HeaderInstallBtn = new EmbossedButton
             {
@@ -2311,13 +2667,20 @@ ${progInitLines}
             };
             HeaderInstallBtn.Click += (s, e) => RunSelectedInstallers();
 
-            HeaderPanel.Controls.AddRange(new Control[] { TitleLabel, NavLauncherBtn, NavHelpBtn, HeaderInstallBtn });
+            HeaderPanel.Controls.AddRange(new Control[] { TitleLabel, NavLauncherBtn, NavHelpBtn, ExportJsonBtn, ImportJsonBtn, HeaderInstallBtn });
 
             // Toolbar Zone
-            ToolbarPanel = new Panel { Dock = DockStyle.Top, Height = 54 };
+            ToolbarPanel = new Panel { Dock = DockStyle.Top, Height = 94 };
             ToolbarPanel.Paint += (s, e) =>
             {
                 if (Palette == null || ToolbarPanel.ClientRectangle.Width < 10) return;
+                if (!IsHelpView)
+                {
+                    using (var qfDivPen = new Pen(Palette.BorderSoft, 1f))
+                    {
+                        e.Graphics.DrawLine(qfDivPen, 16, 52, Math.Max(20, ToolbarPanel.ClientRectangle.Width - 16), 52);
+                    }
+                }
                 using (var botLine = new Pen(Palette.BorderSoft, 1f))
                 {
                     e.Graphics.DrawLine(botLine, 0, ToolbarPanel.ClientRectangle.Height - 1, ToolbarPanel.ClientRectangle.Width, ToolbarPanel.ClientRectangle.Height - 1);
@@ -2393,10 +2756,31 @@ ${progInitLines}
                 SaveCatalog();
             };
 
+            QuickFilterLabel = new Label
+            {
+                Left = 16,
+                Top = 64,
+                Width = 82,
+                Height = 20,
+                Font = new Font("Malgun Gothic", 8.3f, FontStyle.Bold)
+            };
+            QuickFilterFlowPanel = new FlowLayoutPanel
+            {
+                Left = 102,
+                Top = 59,
+                Width = 1176,
+                Height = 31,
+                WrapContents = false,
+                AutoScroll = false,
+                Padding = new Padding(0),
+                Margin = new Padding(0)
+            };
+
             ToolbarPanel.Controls.AddRange(new Control[]
             {
                 PathLabel, PathWell, PresetDBtn, PresetPeBtn, PresetRelBtn,
-                BrowseBtn, ScanBtn, ScanProgBtn, AddCategoryBtn, AddProgramBtn, LangBtn, ThemeBtn
+                BrowseBtn, ScanBtn, ScanProgBtn, AddCategoryBtn, AddProgramBtn, LangBtn, ThemeBtn,
+                QuickFilterLabel, QuickFilterFlowPanel
             });
 
             // Footer Zone
@@ -2498,7 +2882,7 @@ ${progInitLines}
             SearchWell.Controls.Add(SearchPlaceholderLabel);
             SearchPlaceholderLabel.BringToFront();
 
-            SilentCheck = new CheckBox { Left = 432, Top = 21, Width = 204, Height = 22, Checked = true, Cursor = Cursors.Hand, Font = new Font("Malgun Gothic", 8.8f, FontStyle.Bold) };
+            SilentCheck = new CheckBox { Left = 432, Top = 21, Width = 204, Height = 22, Checked = InitialUseSilentArgs, Cursor = Cursors.Hand, Font = new Font("Malgun Gothic", 8.8f, FontStyle.Bold) };
             SilentCheck.MouseEnter += (s, e) => SilentCheck.ForeColor = Palette.AccentBlue;
             SilentCheck.MouseLeave += (s, e) => SilentCheck.ForeColor = Palette.FgPrimary;
 
@@ -2828,7 +3212,7 @@ ${progInitLines}
         {
             if (HeaderPanel != null && HeaderInstallBtn != null)
             {
-                HeaderInstallBtn.Left = Math.Max(602, HeaderPanel.ClientSize.Width - HeaderInstallBtn.Width - 18);
+                HeaderInstallBtn.Left = Math.Max(850, HeaderPanel.ClientSize.Width - HeaderInstallBtn.Width - 18);
             }
             if (ToolbarPanel != null && ThemeBtn != null && LangBtn != null)
             {
@@ -2867,6 +3251,10 @@ ${progInitLines}
                     AddCategoryBtn.Left = tbX; tbX += AddCategoryBtn.Width + 6;
                     AddProgramBtn.Left = tbX;
                 }
+                if (QuickFilterFlowPanel != null)
+                {
+                    QuickFilterFlowPanel.Width = Math.Max(300, ToolbarPanel.ClientSize.Width - QuickFilterFlowPanel.Left - 16);
+                }
             }
             if (FooterPanel != null && FooterInstallBtn != null && StatusLabel != null)
             {
@@ -2901,6 +3289,13 @@ ${progInitLines}
             IsHelpView = showHelp;
             LauncherViewPanel.Visible = !showHelp;
             HelpViewPanel.Visible = showHelp;
+            if (ToolbarPanel != null)
+            {
+                ToolbarPanel.Height = showHelp ? 54 : 94;
+                if (QuickFilterLabel != null) QuickFilterLabel.Visible = !showHelp;
+                if (QuickFilterFlowPanel != null) QuickFilterFlowPanel.Visible = !showHelp;
+                ToolbarPanel.Invalidate();
+            }
             NavLauncherBtn.Variant = showHelp ? 0 : 6;
             NavHelpBtn.Variant = showHelp ? 3 : 2;
             NavLauncherBtn.Invalidate();
@@ -3276,6 +3671,16 @@ ${progInitLines}
             TitleLabel.ForeColor = Palette.FgPrimary;
             PathLabel.BackColor = Palette.Toolbar;
             PathLabel.ForeColor = Palette.FgSecondary;
+            if (QuickFilterLabel != null)
+            {
+                QuickFilterLabel.BackColor = Palette.Toolbar;
+                QuickFilterLabel.ForeColor = Palette.FgSecondary;
+                QuickFilterLabel.Text = IsKorean ? "빠른 카테고리" : "Quick Filter";
+            }
+            if (QuickFilterFlowPanel != null)
+            {
+                QuickFilterFlowPanel.BackColor = Palette.Toolbar;
+            }
             SilentCheck.BackColor = Palette.Surface;
             SilentCheck.ForeColor = Palette.FgPrimary;
             DelayLabel.BackColor = Palette.Header;
@@ -3345,7 +3750,7 @@ ${progInitLines}
 
             EmbossedButton[] allBtns = new EmbossedButton[]
             {
-                NavLauncherBtn, NavHelpBtn, HeaderInstallBtn, PresetDBtn, PresetPeBtn, PresetRelBtn,
+                NavLauncherBtn, NavHelpBtn, ExportJsonBtn, ImportJsonBtn, HeaderInstallBtn, PresetDBtn, PresetPeBtn, PresetRelBtn,
                 BrowseBtn, ScanBtn, ScanProgBtn, AddCategoryBtn, AddProgramBtn, LangBtn, ThemeBtn, SelectAllBtn, FooterTestRunBtn, FooterInstallBtn
             };
             foreach (var b in allBtns)
@@ -3363,6 +3768,12 @@ ${progInitLines}
             NavHelpBtn.IconEmoji = "\\u2753";
             NavHelpBtn.IconSize = 15;
             NavHelpBtn.Text = IsKorean ? "도움말" : "Help";
+            ExportJsonBtn.IconEmoji = "\\ud83d\\udcbe";
+            ExportJsonBtn.IconSize = 14;
+            ExportJsonBtn.Text = IsKorean ? "JSON 내보내기" : "Export JSON";
+            ImportJsonBtn.IconEmoji = "\\ud83d\\udcc2";
+            ImportJsonBtn.IconSize = 14;
+            ImportJsonBtn.Text = IsKorean ? "JSON 가져오기" : "Import JSON";
             PathLabel.Text = IsKorean ? "루트 경로" : "Root Path";
             PresetDBtn.Text = "D:\\\\";
             PresetPeBtn.Text = "X:\\\\ (PE)";
@@ -3531,6 +3942,113 @@ ${progInitLines}
                 y += 44;
             }
             SidebarCountLabel.Text = Categories.Count.ToString();
+            RefreshQuickFilterPills();
+        }
+
+        private void RefreshQuickFilterPills()
+        {
+            if (QuickFilterFlowPanel == null || Palette == null) return;
+            QuickFilterFlowPanel.SuspendLayout();
+            while (QuickFilterFlowPanel.Controls.Count > 0)
+            {
+                Control qfOldCtrl = QuickFilterFlowPanel.Controls[0];
+                QuickFilterFlowPanel.Controls.RemoveAt(0);
+                qfOldCtrl.Dispose();
+            }
+
+            string qfAllText = (IsKorean ? "전체 프로그램" : "All") + " (" + Programs.Count + ")";
+            int qfAllW = Math.Max(92, TextRenderer.MeasureText(qfAllText, BoldUiFont).Width + 36);
+            var qfAllBtn = new EmbossedButton
+            {
+                Width = qfAllW,
+                Height = 28,
+                Margin = new Padding(0, 1, 6, 0),
+                Radius = 14,
+                Palette = Palette,
+                IconEmoji = "\\ud83d\\uddc2\\ufe0f",
+                IconSize = 13,
+                Text = qfAllText,
+                Variant = ActiveCategoryId == "all" ? 1 : 0,
+                Font = ActiveCategoryId == "all" ? BoldUiFont : SubUiFont
+            };
+            qfAllBtn.Click += (s, e) =>
+            {
+                ActiveCategoryId = "all";
+                RefreshCategories();
+                RefreshGrid();
+            };
+            QuickFilterFlowPanel.Controls.Add(qfAllBtn);
+
+            foreach (var qfCat in Categories.OrderBy(x => x.Order))
+            {
+                string qfCatId = qfCat.Id;
+                int qfCnt = Programs.Count(p => p.CategoryId == qfCatId);
+                string qfEm = string.IsNullOrEmpty(qfCat.Emoji) ? "\\ud83d\\udcc1" : qfCat.Emoji;
+                string qfName = IsKorean ? qfCat.NameKo : (string.IsNullOrEmpty(qfCat.NameEn) ? qfCat.NameKo : qfCat.NameEn);
+                string qfPillText = string.Format("{0} ({1})", qfName, qfCnt);
+                int qfPillW = Math.Max(78, TextRenderer.MeasureText(qfPillText, BoldUiFont).Width + 36);
+                bool qfSelected = (ActiveCategoryId == qfCatId);
+
+                var qfBtn = new EmbossedButton
+                {
+                    Width = qfPillW,
+                    Height = 28,
+                    Margin = new Padding(0, 1, 6, 0),
+                    Radius = 14,
+                    Palette = Palette,
+                    IconEmoji = qfEm,
+                    IconSize = 13,
+                    Text = qfPillText,
+                    Variant = qfSelected ? 1 : 0,
+                    Font = qfSelected ? BoldUiFont : SubUiFont
+                };
+                qfBtn.Click += (s, e) =>
+                {
+                    ActiveCategoryId = qfCatId;
+                    RefreshCategories();
+                    RefreshGrid();
+                };
+                qfBtn.AllowDrop = true;
+                qfBtn.DragEnter += (s, e) =>
+                {
+                    if (e.Data.GetDataPresent(typeof(string)))
+                    {
+                        e.Effect = DragDropEffects.Move;
+                        qfBtn.IsDropTarget = true;
+                        qfBtn.Invalidate();
+                    }
+                    else
+                    {
+                        e.Effect = DragDropEffects.None;
+                    }
+                };
+                qfBtn.DragLeave += (s, e) =>
+                {
+                    qfBtn.IsDropTarget = false;
+                    qfBtn.Invalidate();
+                };
+                qfBtn.DragDrop += (s, e) =>
+                {
+                    qfBtn.IsDropTarget = false;
+                    qfBtn.Invalidate();
+                    if (!e.Data.GetDataPresent(typeof(string))) return;
+                    string qfDropSrcId = e.Data.GetData(typeof(string)) as string;
+                    if (MoveProgramToCategory(qfDropSrcId, qfCatId))
+                    {
+                        SaveCatalog();
+                        RefreshCategories();
+                        RefreshGrid();
+                        if (StatusLabel != null)
+                        {
+                            StatusLabel.Text = IsKorean
+                                ? string.Format("'{0}' 카테고리로 이동되었습니다.", qfName)
+                                : string.Format("Moved to '{0}'.", qfName);
+                        }
+                    }
+                };
+                QuickFilterFlowPanel.Controls.Add(qfBtn);
+            }
+            QuickFilterFlowPanel.ResumeLayout();
         }
 
         private void GetCol4ButtonRects(Rectangle cellBounds, out Rectangle runRect, out Rectangle editRect, out Rectangle delRect)
