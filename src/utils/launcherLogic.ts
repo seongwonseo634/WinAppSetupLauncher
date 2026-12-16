@@ -620,6 +620,56 @@ export interface AddCategoryInput {
   descriptionEn?: string;
 }
 
+export function hasHangul(text: string): boolean {
+  return /[\uAC00-\uD7A3\u3131-\u318E]/.test(text || '');
+}
+
+const KOREAN_CATEGORY_EN_MAP: Array<[RegExp, string]> = [
+  [/보안.*인증|인증.*보안/i, 'Security & Certify'],
+  [/인증툴|인증/i, 'Security & Certify'],
+  [/보안/i, 'Security'],
+  [/브라우저/i, 'Browser'],
+  [/드라이버/i, 'Drivers'],
+  [/오피스/i, 'Office'],
+  [/그래픽/i, 'Graphics'],
+  [/가상머신/i, 'Virtual Machine'],
+  [/유틸리티/i, 'Utilities'],
+  [/개발도구|개발/i, 'Developer Tools'],
+  [/시스템/i, 'System Tools'],
+  [/미디어/i, 'Media'],
+  [/백업/i, 'Backup'],
+  [/네트워크/i, 'Network'],
+];
+
+export function suggestCategoryEnglishName(
+  nameKo: string,
+  currentNameEn = ''
+): string {
+  const ko = (nameKo || '').replace(/^\d+\s*[._-]\s*/, '').trim();
+  const en = (currentNameEn || '').trim();
+  for (const [pattern, mappedEn] of KOREAN_CATEGORY_EN_MAP) {
+    if (pattern.test(ko)) {
+      return mappedEn;
+    }
+  }
+  if (en && !hasHangul(en)) {
+    return en;
+  }
+  return ko;
+}
+
+export function resolveCategoryEnglishName(
+  nameKo: string,
+  nameEn = ''
+): string {
+  const ko = (nameKo || '').trim();
+  const en = (nameEn || '').trim();
+  if (en && !hasHangul(en) && en.toLowerCase() !== ko.toLowerCase()) {
+    return en;
+  }
+  return suggestCategoryEnglishName(ko, en) || en || ko;
+}
+
 export function addCategory(
   categories: CategoryFolder[],
   input: AddCategoryInput
@@ -628,13 +678,14 @@ export function addCategory(
   const order = input.order && input.order > 0 ? input.order : maxOrder + 1;
   const id = `cat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const folderName = input.folderName.trim() || `${order}. ${input.nameKo.trim()}`;
+  const cleanNameKo = input.nameKo.trim();
   const newCat: CategoryFolder = {
     id,
     order,
     emoji: (input.emoji ?? '').trim() || '📁',
     folderName,
-    nameKo: input.nameKo.trim(),
-    nameEn: input.nameEn.trim() || input.nameKo.trim(),
+    nameKo: cleanNameKo,
+    nameEn: resolveCategoryEnglishName(cleanNameKo, input.nameEn),
     descriptionKo: (input.descriptionKo ?? '').trim(),
     descriptionEn: (input.descriptionEn ?? '').trim(),
   };
@@ -647,7 +698,13 @@ export function updateCategory(
   patch: Partial<Omit<CategoryFolder, 'id'>>
 ): CategoryFolder[] {
   return sortCategories(
-    categories.map((c) => (c.id === categoryId ? { ...c, ...patch } : c))
+    categories.map((c) => {
+      if (c.id !== categoryId) return c;
+      const nextNameKo = (patch.nameKo ?? c.nameKo).trim();
+      const nextNameEnRaw = patch.nameEn ?? c.nameEn;
+      const nextNameEn = resolveCategoryEnglishName(nextNameKo, nextNameEnRaw);
+      return { ...c, ...patch, nameKo: nextNameKo, nameEn: nextNameEn };
+    })
   );
 }
 
@@ -927,7 +984,7 @@ export function mergeScannedEntries(
         emoji: '📁',
         folderName: cleanFolder,
         nameKo: label,
-        nameEn: label,
+        nameEn: suggestCategoryEnglishName(label, ''),
         descriptionKo: `${cleanFolder} 폴더에서 스캔됨`,
         descriptionEn: `Scanned from ${cleanFolder}`,
       });
@@ -1059,7 +1116,11 @@ export function getCategoryDisplayName(
   lang: Language
 ): string {
   const icon = category.emoji || '📁';
-  return `${icon} ${lang === 'ko' ? category.nameKo : category.nameEn}`;
+  if (lang === 'ko') {
+    return `${icon} ${category.nameKo}`;
+  }
+  const enDisplay = resolveCategoryEnglishName(category.nameKo, category.nameEn);
+  return `${icon} ${enDisplay}`;
 }
 
 export interface BatchEtaParams {
@@ -1380,5 +1441,73 @@ export function parseLauncherBackupJson(rawText: string): ParseBackupResult {
   };
 }
 
+export interface PcLocalSearchCandidate {
+  id: string;
+  kind: 'dir' | 'file';
+  displayName: string;
+  exeRelativePath: string;
+  sourceHint: string;
+  iconDataUrl?: string;
+}
 
+export function filterPcLocalCandidates(
+  items: PcLocalSearchCandidate[],
+  query: string
+): PcLocalSearchCandidate[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return items;
+  return items.filter(
+    (item) =>
+      item.displayName.toLowerCase().includes(q) ||
+      item.exeRelativePath.toLowerCase().includes(q) ||
+      item.sourceHint.toLowerCase().includes(q)
+  );
+}
 
+export function addOrUpdateProgramFromPcCandidate(
+  programs: ProgramItem[],
+  candidate: PcLocalSearchCandidate,
+  targetCategoryId: string
+): { programs: ProgramItem[]; added: boolean } {
+  const normExe = normalizeExeRelativePath(candidate.exeRelativePath);
+  if (!targetCategoryId || !normExe) {
+    return { programs, added: false };
+  }
+
+  const existingIdx = programs.findIndex(
+    (p) =>
+      p.categoryId === targetCategoryId &&
+      normalizeExeRelativePath(p.exeName).toLowerCase() === normExe.toLowerCase()
+  );
+
+  if (existingIdx >= 0) {
+    const updated = programs.map((p, idx) =>
+      idx === existingIdx
+        ? {
+            ...p,
+            checked: true,
+            useFileIcon: true,
+            iconDataUrl: candidate.iconDataUrl ?? p.iconDataUrl,
+          }
+        : p
+    );
+    return { programs: updated, added: false };
+  }
+
+  const nextPrograms = addProgram(programs, {
+    categoryId: targetCategoryId,
+    emoji: suggestEmojiForProgram(candidate.displayName, normExe),
+    nameKo: candidate.displayName,
+    nameEn: candidate.displayName,
+    exeName: normExe,
+    silentArgs: '',
+    descriptionKo: candidate.sourceHint || normExe,
+    descriptionEn: candidate.sourceHint || normExe,
+    checked: true,
+    useFileIcon: true,
+    iconDataUrl: candidate.iconDataUrl,
+    isAutoScanned: true,
+  });
+
+  return { programs: nextPrograms, added: true };
+}

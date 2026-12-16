@@ -9,6 +9,7 @@ import {
   FolderSearch,
   Globe,
   GripVertical,
+  HardDrive,
   Moon,
   Pencil,
   Play,
@@ -19,6 +20,7 @@ import {
   Terminal,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { extractIconFromFile } from './utils/peIconExtractor';
 import { DEFAULT_LAUNCHER_CONFIG } from './data/defaultCatalog';
@@ -36,7 +38,9 @@ import type {
 import {
   DEFAULT_INSTALL_DELAY_SECONDS,
   EXECUTABLE_EXT_REGEX,
+  PcLocalSearchCandidate,
   addCategory,
+  addOrUpdateProgramFromPcCandidate,
   addProgram,
   buildInstallQueue,
   clampInstallDelaySeconds,
@@ -44,6 +48,7 @@ import {
   deleteProgram,
   deriveScannedProgramName,
   extractProgramHints,
+  filterPcLocalCandidates,
   filterPrograms,
   getCategoryDisplayName,
   getExeFullPath,
@@ -181,6 +186,7 @@ export default function App() {
   });
 
   const [draggedProgramId, setDraggedProgramId] = useState<string | null>(null);
+  const [draggedPcItemId, setDraggedPcItemId] = useState<string | null>(null);
   const [dropRowTarget, setDropRowTarget] = useState<{
     id: string;
     position: 'before' | 'after';
@@ -189,6 +195,10 @@ export default function App() {
     null
   );
   const [dndNotice, setDndNotice] = useState('');
+  const [pcSearchQuery, setPcSearchQuery] = useState('');
+  const [pcIndexedItems, setPcIndexedItems] = useState<PcLocalSearchCandidate[]>([]);
+  const [pcScanning, setPcScanning] = useState(false);
+  const [pcTrayDragOver, setPcTrayDragOver] = useState(false);
 
   const runnerTimerRef = useRef<number | null>(null);
   const dndNoticeTimerRef = useRef<number | null>(null);
@@ -275,6 +285,11 @@ export default function App() {
   const selectedPrograms = useMemo(
     () => getSelectedPrograms(config.programs),
     [config.programs]
+  );
+
+  const filteredPcItems = useMemo(
+    () => filterPcLocalCandidates(pcIndexedItems, pcSearchQuery),
+    [pcIndexedItems, pcSearchQuery]
   );
 
   const categoryCounts = useMemo(() => {
@@ -707,8 +722,298 @@ export default function App() {
 
   const resetDragState = () => {
     setDraggedProgramId(null);
+    setDraggedPcItemId(null);
     setDropRowTarget(null);
     setDropCategoryTargetId(null);
+  };
+
+  const importPcCandidateIntoCategory = (
+    candidate: PcLocalSearchCandidate,
+    catId: string
+  ) => {
+    const targetCat = categoryMap.get(catId);
+    if (!targetCat) return;
+    setConfig((prev) => ({
+      ...prev,
+      programs: addOrUpdateProgramFromPcCandidate(
+        prev.programs,
+        candidate,
+        catId
+      ).programs,
+    }));
+    const catLabel = getCategoryDisplayName(targetCat, lang);
+    showDndToast(
+      `${candidate.displayName} → ${catLabel} ${t.pcSearchAddedNotice}`
+    );
+  };
+
+  const extractCandidatesFromDataTransfer = async (
+    dt: DataTransfer
+  ): Promise<PcLocalSearchCandidate[]> => {
+    const collected: PcLocalSearchCandidate[] = [];
+    const readEntryFile = (entry: FileSystemFileEntry): Promise<File> =>
+      new Promise((resolve, reject) => entry.file(resolve, reject));
+    const readDirEntries = (
+      dirEntry: FileSystemDirectoryEntry
+    ): Promise<FileSystemEntry[]> =>
+      new Promise((resolve, reject) => {
+        const reader = dirEntry.createReader();
+        const all: FileSystemEntry[] = [];
+        const pump = () => {
+          reader.readEntries(
+            (batch) => {
+              if (batch.length === 0) resolve(all);
+              else {
+                all.push(...batch);
+                pump();
+              }
+            },
+            reject
+          );
+        };
+        pump();
+      });
+
+    const walkDroppedDir = async (
+      dirEntry: FileSystemDirectoryEntry,
+      prefix: string,
+      depth: number,
+      filesOut: Array<{ rel: string; file: File }>
+    ): Promise<void> => {
+      if (depth > 3) return;
+      const entries = await readDirEntries(dirEntry);
+      for (const entry of entries) {
+        const rel = prefix ? `${prefix}\\${entry.name}` : entry.name;
+        if (entry.isFile && EXECUTABLE_EXT_REGEX.test(entry.name)) {
+          try {
+            const file = await readEntryFile(entry as FileSystemFileEntry);
+            filesOut.push({ rel, file });
+          } catch {
+            // ignore unreadable file
+          }
+        } else if (entry.isDirectory && depth < 3) {
+          await walkDroppedDir(
+            entry as FileSystemDirectoryEntry,
+            rel,
+            depth + 1,
+            filesOut
+          );
+        }
+      }
+    };
+
+    const items = dt.items ? Array.from(dt.items) : [];
+    const hasWebkitEntries = items.some(
+      (it) => typeof (it as unknown as { webkitGetAsEntry?: () => FileSystemEntry | null }).webkitGetAsEntry === 'function'
+    );
+
+    if (hasWebkitEntries) {
+      for (const item of items) {
+        const getEntry = (item as unknown as { webkitGetAsEntry?: () => FileSystemEntry | null }).webkitGetAsEntry;
+        const entry = getEntry ? getEntry.call(item) : null;
+        if (!entry) continue;
+        if (entry.isDirectory) {
+          const nested: Array<{ rel: string; file: File }> = [];
+          await walkDroppedDir(
+            entry as FileSystemDirectoryEntry,
+            '',
+            0,
+            nested
+          );
+          if (nested.length > 0) {
+            const pickedRel = pickBestExecutableFromList(
+              nested.map((n) => n.rel),
+              extractProgramHints([entry.name])
+            );
+            if (pickedRel) {
+              const matched = nested.find((n) => n.rel === pickedRel);
+              const iconDataUrl = matched
+                ? (await extractIconFromFile(matched.file)) ?? undefined
+                : undefined;
+              collected.push({
+                id: `pc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                kind: 'dir',
+                displayName: entry.name,
+                exeRelativePath: `${entry.name}\\${pickedRel}`,
+                sourceHint: `${entry.name}\\${pickedRel}`,
+                iconDataUrl,
+              });
+            }
+          }
+        } else if (entry.isFile && EXECUTABLE_EXT_REGEX.test(entry.name)) {
+          try {
+            const file = await readEntryFile(entry as FileSystemFileEntry);
+            const iconDataUrl = (await extractIconFromFile(file)) ?? undefined;
+            collected.push({
+              id: `pc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              kind: 'file',
+              displayName: deriveScannedProgramName(null, file.name),
+              exeRelativePath: file.name,
+              sourceHint: file.name,
+              iconDataUrl,
+            });
+          } catch {
+            // ignore
+          }
+        }
+      }
+      if (collected.length > 0) return collected;
+    }
+
+    for (const file of Array.from(dt.files ?? [])) {
+      if (!EXECUTABLE_EXT_REGEX.test(file.name)) continue;
+      const iconDataUrl = (await extractIconFromFile(file)) ?? undefined;
+      collected.push({
+        id: `pc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        kind: 'file',
+        displayName: deriveScannedProgramName(null, file.name),
+        exeRelativePath: file.name,
+        sourceHint: file.name,
+        iconDataUrl,
+      });
+    }
+    return collected;
+  };
+
+  const handleIndexPcFolder = async () => {
+    const picker = (
+      window as unknown as {
+        showDirectoryPicker?: () => Promise<DirectoryHandleLike>;
+      }
+    ).showDirectoryPicker;
+    if (!picker) {
+      setScanNotice(t.scanUnsupported);
+      return;
+    }
+
+    const collectNested = async (
+      dirHandle: DirectoryHandleLike,
+      prefix: string,
+      depth: number,
+      outList: Array<{ rel: string; handle: DirectoryHandleLike }>
+    ): Promise<void> => {
+      if (!dirHandle.entries || depth > 3) return;
+      for await (const [entryName, entryHandle] of dirHandle.entries()) {
+        const rel = prefix ? `${prefix}\\${entryName}` : entryName;
+        if (entryHandle.kind === 'file' && EXECUTABLE_EXT_REGEX.test(entryName)) {
+          outList.push({ rel, handle: entryHandle });
+        } else if (entryHandle.kind === 'directory' && depth < 3) {
+          await collectNested(entryHandle, rel, depth + 1, outList);
+        }
+      }
+    };
+
+    const tryIcon = async (
+      fileHandle: DirectoryHandleLike | undefined
+    ): Promise<string | undefined> => {
+      if (!fileHandle?.getFile) return undefined;
+      try {
+        const file = await fileHandle.getFile();
+        return (await extractIconFromFile(file)) ?? undefined;
+      } catch {
+        return undefined;
+      }
+    };
+
+    try {
+      const rootHandle = await picker();
+      setPcScanning(true);
+      const found: PcLocalSearchCandidate[] = [];
+      const seen = new Set<string>();
+
+      const walkRoot = async (
+        dirHandle: DirectoryHandleLike,
+        relPrefix: string,
+        depth: number
+      ): Promise<void> => {
+        if (!dirHandle.entries || depth > 2 || found.length >= 100) return;
+        for await (const [name, handle] of dirHandle.entries()) {
+          if (found.length >= 100) break;
+          const lower = name.toLowerCase();
+          if (
+            lower === 'node_modules' ||
+            lower === '.git' ||
+            lower === '$recycle.bin' ||
+            lower === 'windows'
+          ) {
+            continue;
+          }
+          if (handle.kind === 'file' && EXECUTABLE_EXT_REGEX.test(name)) {
+            if (!/unins|uninstall|uninst|cleanup|crash|updater|vcredist/i.test(name)) {
+              const rel = relPrefix ? `${relPrefix}\\${name}` : name;
+              if (!seen.has(rel.toLowerCase())) {
+                seen.add(rel.toLowerCase());
+                const iconDataUrl = await tryIcon(handle);
+                found.push({
+                  id: `pc-${Date.now()}-${found.length}`,
+                  kind: 'file',
+                  displayName: deriveScannedProgramName(null, name),
+                  exeRelativePath: rel,
+                  sourceHint: `${rootHandle.name}\\${rel}`,
+                  iconDataUrl,
+                });
+              }
+            }
+          } else if (handle.kind === 'directory') {
+            const nested: Array<{ rel: string; handle: DirectoryHandleLike }> = [];
+            await collectNested(handle, '', 0, nested);
+            if (nested.length > 0) {
+              const pickedRel = pickBestExecutableFromList(
+                nested.map((c) => c.rel),
+                extractProgramHints([name])
+              );
+              if (pickedRel) {
+                const fullRel = relPrefix
+                  ? `${relPrefix}\\${name}\\${pickedRel}`
+                  : `${name}\\${pickedRel}`;
+                if (!seen.has(fullRel.toLowerCase())) {
+                  seen.add(fullRel.toLowerCase());
+                  const matchedHandle = nested.find(
+                    (c) => c.rel === pickedRel
+                  )?.handle;
+                  const iconDataUrl = await tryIcon(matchedHandle);
+                  found.push({
+                    id: `pc-${Date.now()}-${found.length}`,
+                    kind: 'dir',
+                    displayName: name,
+                    exeRelativePath: `${name}\\${pickedRel}`,
+                    sourceHint: `${rootHandle.name}\\${fullRel}`,
+                    iconDataUrl,
+                  });
+                }
+              }
+            }
+            if (depth < 1) {
+              const nextPrefix = relPrefix ? `${relPrefix}\\${name}` : name;
+              await walkRoot(handle, nextPrefix, depth + 1);
+            }
+          }
+        }
+      };
+
+      await walkRoot(rootHandle, '', 0);
+      setPcIndexedItems(found);
+      setPcScanning(false);
+    } catch {
+      setPcScanning(false);
+    }
+  };
+
+  const handlePcTrayDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setPcTrayDragOver(false);
+    const dropped = await extractCandidatesFromDataTransfer(e.dataTransfer);
+    if (dropped.length > 0) {
+      setPcIndexedItems((prev) => {
+        const existingKeys = new Set(
+          prev.map((p) => p.exeRelativePath.toLowerCase())
+        );
+        const fresh = dropped.filter(
+          (d) => !existingKeys.has(d.exeRelativePath.toLowerCase())
+        );
+        return [...fresh, ...prev];
+      });
+    }
   };
 
   const handleProgramDragStart = (
@@ -718,6 +1023,15 @@ export default function App() {
     e.dataTransfer.setData('text/plain', progId);
     e.dataTransfer.effectAllowed = 'move';
     setDraggedProgramId(progId);
+  };
+
+  const handlePcCandidateDragStart = (
+    e: React.DragEvent<HTMLElement>,
+    itemId: string
+  ) => {
+    e.dataTransfer.setData('text/plain', `PC_LOCAL|${itemId}`);
+    e.dataTransfer.effectAllowed = 'copy';
+    setDraggedPcItemId(itemId);
   };
 
   const handleRowDragOver = (
@@ -751,7 +1065,7 @@ export default function App() {
   ) => {
     e.preventDefault();
     const srcId = draggedProgramId || e.dataTransfer.getData('text/plain');
-    if (!srcId || srcId === targetId) {
+    if (!srcId || srcId === targetId || srcId.startsWith('PC_LOCAL|')) {
       resetDragState();
       return;
     }
@@ -781,11 +1095,11 @@ export default function App() {
   };
 
   const handleCategoryDragOver = (
-    e: React.DragEvent<HTMLDivElement>,
+    e: React.DragEvent<HTMLElement>,
     catId: string
   ) => {
     e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
+    e.dataTransfer.dropEffect = draggedPcItemId ? 'copy' : 'move';
     if (dropCategoryTargetId !== catId) {
       setDropCategoryTargetId(catId);
     }
@@ -794,26 +1108,49 @@ export default function App() {
     }
   };
 
-  const handleCategoryDrop = (
-    e: React.DragEvent<HTMLDivElement>,
+  const handleCategoryDrop = async (
+    e: React.DragEvent<HTMLElement>,
     catId: string
   ) => {
     e.preventDefault();
-    const srcId = draggedProgramId || e.dataTransfer.getData('text/plain');
-    if (!srcId) {
+    const payload =
+      draggedPcItemId
+        ? `PC_LOCAL|${draggedPcItemId}`
+        : draggedProgramId || e.dataTransfer.getData('text/plain');
+
+    if (payload && payload.startsWith('PC_LOCAL|')) {
+      const pcId = payload.slice('PC_LOCAL|'.length);
+      const cand = pcIndexedItems.find((item) => item.id === pcId);
+      if (cand) {
+        importPcCandidateIntoCategory(cand, catId);
+      }
       resetDragState();
       return;
     }
-    const srcProg = config.programs.find((p) => p.id === srcId);
-    const targetCat = categoryMap.get(catId);
-    if (srcProg && srcProg.categoryId !== catId) {
-      setConfig((prev) => ({
-        ...prev,
-        programs: moveProgramToCategory(prev.programs, srcId, catId),
-      }));
-      const progLabel = lang === 'ko' ? srcProg.nameKo : srcProg.nameEn;
-      const catLabel = targetCat ? getCategoryDisplayName(targetCat, lang) : catId;
-      showDndToast(`${progLabel} → ${catLabel} ${t.dragMovedToCategory}`);
+
+    if (!payload && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      const dropped = await extractCandidatesFromDataTransfer(e.dataTransfer);
+      for (const cand of dropped) {
+        importPcCandidateIntoCategory(cand, catId);
+      }
+      resetDragState();
+      return;
+    }
+
+    if (payload) {
+      const srcProg = config.programs.find((p) => p.id === payload);
+      const targetCat = categoryMap.get(catId);
+      if (srcProg && srcProg.categoryId !== catId) {
+        setConfig((prev) => ({
+          ...prev,
+          programs: moveProgramToCategory(prev.programs, payload, catId),
+        }));
+        const progLabel = lang === 'ko' ? srcProg.nameKo : srcProg.nameEn;
+        const catLabel = targetCat
+          ? getCategoryDisplayName(targetCat, lang)
+          : catId;
+        showDndToast(`${progLabel} → ${catLabel} ${t.dragMovedToCategory}`);
+      }
     }
     resetDragState();
   };
@@ -1001,9 +1338,10 @@ export default function App() {
                   ? config.programs.find((p) => p.id === draggedProgramId)
                   : undefined;
                 const isDropTarget =
-                  draggedProgramId !== null &&
                   dropCategoryTargetId === cat.id &&
-                  draggedProg?.categoryId !== cat.id;
+                  (draggedPcItemId !== null ||
+                    (draggedProgramId !== null &&
+                      draggedProg?.categoryId !== cat.id));
 
                 return (
                   <button
@@ -1012,45 +1350,13 @@ export default function App() {
                     aria-pressed={isSelected}
                     data-quick-category={cat.id}
                     onClick={() => setActiveCategoryId(cat.id)}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      e.dataTransfer.dropEffect = 'move';
-                      if (dropCategoryTargetId !== cat.id) {
-                        setDropCategoryTargetId(cat.id);
-                      }
-                    }}
+                    onDragOver={(e) => handleCategoryDragOver(e, cat.id)}
                     onDragLeave={() => {
                       if (dropCategoryTargetId === cat.id) {
                         setDropCategoryTargetId(null);
                       }
                     }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      const srcId =
-                        draggedProgramId || e.dataTransfer.getData('text/plain');
-                      if (!srcId) {
-                        resetDragState();
-                        return;
-                      }
-                      const srcProg = config.programs.find((p) => p.id === srcId);
-                      if (srcProg && srcProg.categoryId !== cat.id) {
-                        setConfig((prev) => ({
-                          ...prev,
-                          programs: moveProgramToCategory(
-                            prev.programs,
-                            srcId,
-                            cat.id
-                          ),
-                        }));
-                        const progLabel =
-                          lang === 'ko' ? srcProg.nameKo : srcProg.nameEn;
-                        const catLabel = getCategoryDisplayName(cat, lang);
-                        showDndToast(
-                          `${progLabel} → ${catLabel} ${t.dragMovedToCategory}`
-                        );
-                      }
-                      resetDragState();
-                    }}
+                    onDrop={(e) => void handleCategoryDrop(e, cat.id)}
                     className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                       isDropTarget
                         ? 'ring-2 ring-cyan-500 bg-sky-100 dark:bg-sky-900/60 text-cyan-800 dark:text-cyan-200 font-semibold'
@@ -1223,9 +1529,10 @@ export default function App() {
                       ? config.programs.find((p) => p.id === draggedProgramId)
                       : undefined;
                     const isDropCatTarget =
-                      draggedProgramId !== null &&
                       dropCategoryTargetId === cat.id &&
-                      draggedProg?.categoryId !== cat.id;
+                      (draggedPcItemId !== null ||
+                        (draggedProgramId !== null &&
+                          draggedProg?.categoryId !== cat.id));
 
                     return (
                       <div
@@ -1238,7 +1545,7 @@ export default function App() {
                             setDropCategoryTargetId(null);
                           }
                         }}
-                        onDrop={(e) => handleCategoryDrop(e, cat.id)}
+                        onDrop={(e) => void handleCategoryDrop(e, cat.id)}
                         className={`group flex items-center gap-1.5 rounded-lg transition-all ${
                           isDropCatTarget
                             ? 'ring-2 ring-cyan-500 bg-sky-100/80 dark:bg-sky-900/50 scale-[1.02] p-0.5 -m-0.5'
@@ -1345,6 +1652,129 @@ export default function App() {
                       {t.programsCountUnit}
                     </span>
                   </div>
+                </div>
+
+                {/* PC Download / Arbitrary Folder Search + Drag-and-Drop Tray */}
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setPcTrayDragOver(true);
+                  }}
+                  onDragLeave={() => setPcTrayDragOver(false)}
+                  onDrop={(e) => void handlePcTrayDrop(e)}
+                  className={`emboss-panel zone-surface zone-accent-indigo rounded-xl p-3.5 space-y-2.5 transition-all ${
+                    pcTrayDragOver
+                      ? 'ring-2 ring-cyan-500 bg-sky-50/70 dark:bg-sky-950/40'
+                      : ''
+                  }`}
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                    <div className="relative flex-1">
+                      <HardDrive
+                        className="w-4 h-4 text-indigo-500 dark:text-indigo-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="search"
+                        value={pcSearchQuery}
+                        onChange={(e) => setPcSearchQuery(e.target.value)}
+                        placeholder={t.pcSearchPlaceholder}
+                        aria-label={t.pcSearchPlaceholder}
+                        data-testid="pc-local-search-input"
+                        className="emboss-input w-full pl-9 pr-3 py-1.5 text-xs sm:text-sm rounded-lg text-slate-900 dark:text-slate-50 caret-cyan-600 dark:caret-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleIndexPcFolder()}
+                        disabled={pcScanning}
+                        data-testid="pc-local-search-btn"
+                        className="emboss-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap"
+                      >
+                        <FolderSearch className="w-3.5 h-3.5" aria-hidden="true" />
+                        {pcScanning ? t.pcSearchScanningLabel : t.pcSearchFolderBtn}
+                      </button>
+
+                      {(pcIndexedItems.length > 0 || pcSearchQuery) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPcIndexedItems([]);
+                            setPcSearchQuery('');
+                          }}
+                          className="emboss-btn inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg text-slate-600 dark:text-slate-300"
+                        >
+                          <X className="w-3.5 h-3.5" aria-hidden="true" />
+                          {t.pcSearchClearBtn}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {pcIndexedItems.length === 0 ? (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {t.pcSearchEmptyDropHint}
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
+                        <span>
+                          {filteredPcItems.length > 0
+                            ? `${filteredPcItems.length} — ${t.pcSearchResultsHint}`
+                            : t.pcSearchNoMatch}
+                        </span>
+                      </div>
+
+                      {filteredPcItems.length > 0 && (
+                        <div className="flex flex-wrap gap-2 max-h-36 overflow-y-auto pr-1">
+                          {filteredPcItems.map((item) => (
+                            <div
+                              key={item.id}
+                              draggable
+                              onDragStart={(e) =>
+                                handlePcCandidateDragStart(e, item.id)
+                              }
+                              onDragEnd={resetDragState}
+                              onDoubleClick={() => {
+                                const fallbackCat =
+                                  activeCategoryId !== 'all'
+                                    ? activeCategoryId
+                                    : categories[0]?.id;
+                                if (fallbackCat) {
+                                  importPcCandidateIntoCategory(item, fallbackCat);
+                                }
+                              }}
+                              title={item.sourceHint}
+                              className="emboss-btn inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs cursor-grab active:cursor-grabbing max-w-full"
+                            >
+                              {item.iconDataUrl ? (
+                                <img
+                                  src={item.iconDataUrl}
+                                  alt=""
+                                  className="w-4 h-4 rounded-sm shrink-0"
+                                />
+                              ) : (
+                                <Folder
+                                  className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span className="font-semibold text-slate-800 dark:text-slate-100 truncate max-w-[180px]">
+                                {item.displayName}
+                              </span>
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-100/80 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 font-semibold shrink-0">
+                                {item.kind === 'dir'
+                                  ? t.pcSearchFolderTag
+                                  : t.pcSearchFileTag}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Programs Table */}

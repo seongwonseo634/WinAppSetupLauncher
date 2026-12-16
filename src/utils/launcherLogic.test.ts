@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { DEFAULT_LAUNCHER_CONFIG } from '../data/defaultCatalog';
 import {
   addCategory,
+  addOrUpdateProgramFromPcCandidate,
   addProgram,
   analyzeSilentParameters,
   buildInstallQueue,
@@ -13,6 +14,7 @@ import {
   deriveScannedProgramName,
   estimateBatchRemainingSeconds,
   extractProgramHints,
+  filterPcLocalCandidates,
   filterPrograms,
   formatDurationLabel,
   getCategoryDisplayName,
@@ -25,14 +27,17 @@ import {
   parseLauncherBackupJson,
   pickBestExecutableFromList,
   reorderProgramRelative,
+  resolveCategoryEnglishName,
   scoreExecutableCandidate,
   serializeLauncherBackupJson,
   setProgramsSelectionByIds,
   shouldWaitBetweenInstalls,
   SUGGESTED_CATEGORY_EMOJIS,
   SUGGESTED_PROGRAM_EMOJIS,
+  suggestCategoryEnglishName,
   suggestEmojiForProgram,
   toggleProgramSelection,
+  updateCategory,
 } from './launcherLogic';
 import { extractExeIconDataUrl } from './peIconExtractor';
 import { EMOJI_PNG_BASE64 } from '../data/emojiSprites';
@@ -559,6 +564,19 @@ test('Windows .EXE generator and ZIP archive builder produce valid outputs', () 
   assert.ok(cs.includes('ExportConfigToJson'));
   assert.ok(cs.includes('ImportConfigFromJson'));
   assert.ok(cs.includes('BuildConfigPayloadSnapshot'));
+  assert.ok(cs.includes('HasHangulText'));
+  assert.ok(cs.includes('SuggestCategoryEnglishName'));
+  assert.ok(cs.includes('ResolveCategoryEnglishName'));
+  assert.ok(cs.includes('GetCatTitle'));
+  assert.ok(cs.includes('Security & Certify'));
+  assert.ok(cs.includes('EM_SETCUEBANNER'));
+  assert.ok(cs.includes('ApplyCueBanner'));
+  assert.ok(cs.includes('PcSearchBox'));
+  assert.ok(cs.includes('PcResultsList'));
+  assert.ok(cs.includes('StartPcSearchAsync'));
+  assert.ok(cs.includes('ImportPcPathIntoCategory'));
+  assert.ok(cs.includes('PC_IMPORT|'));
+  assert.ok(cs.includes('DataFormats.FileDrop'));
   assert.ok(cs.includes('primaryResolvedById'));
   assert.ok(cs.includes('autoTopSub'));
   assert.ok(!cs.includes('idKw.Contains(idTokLeaf)'));
@@ -622,6 +640,8 @@ test('Windows .EXE generator and ZIP archive builder produce valid outputs', () 
   assert.ok(ps1.includes('$BtnHelp'));
   assert.ok(ps1.includes('MouseOverBackColor'));
   assert.ok(ps1.includes('[$catEm $catName] $progEm $progName'));
+  assert.ok(ps1.includes('Resolve-PowerShellCatName'));
+  assert.ok(ps1.includes('Security & Certify'));
   assert.ok(ps1.includes('Resolve-WinAppExe'));
   assert.ok(ps1.includes('Pick-BestExeInFolder'));
   assert.ok(ps1.includes('msiexec.exe'));
@@ -880,6 +900,75 @@ test('serializeLauncherBackupJson and parseLauncherBackupJson support full backu
   assert.deepStrictEqual(emptyCatalog, { ok: false, reason: 'empty_catalog' });
 });
 
+test('category English name resolution maps 보안 & 인증 and 인증툴 to Security & Certify consistently', () => {
+  assert.strictEqual(suggestCategoryEnglishName('보안 & 인증'), 'Security & Certify');
+  assert.strictEqual(suggestCategoryEnglishName('인증툴'), 'Security & Certify');
+  assert.strictEqual(resolveCategoryEnglishName('보안 & 인증', '보안 & 인증'), 'Security & Certify');
+  assert.strictEqual(resolveCategoryEnglishName('보안 & 인증', '인증툴'), 'Security & Certify');
 
+  const staleCat = {
+    id: 'cat-auth',
+    order: 7,
+    emoji: '🔒',
+    folderName: '7. 보안 & 인증',
+    nameKo: '보안 & 인증',
+    nameEn: '보안 & 인증',
+    descriptionKo: '',
+    descriptionEn: '',
+  };
+  assert.strictEqual(getCategoryDisplayName(staleCat, 'ko'), '🔒 보안 & 인증');
+  assert.strictEqual(getCategoryDisplayName(staleCat, 'en'), '🔒 Security & Certify');
 
+  const updatedCats = updateCategory([staleCat], 'cat-auth', { nameKo: '보안 & 인증' });
+  assert.strictEqual(updatedCats[0].nameEn, 'Security & Certify');
 
+  const scannedAuth = mergeScannedEntries(DEFAULT_LAUNCHER_CONFIG.categories, DEFAULT_LAUNCHER_CONFIG.programs, [
+    { folderName: '7. 보안 & 인증', fileName: 'VeraCrypt.exe' },
+  ]);
+  const addedAuthCat = scannedAuth.categories.find((c) => c.folderName === '7. 보안 & 인증');
+  assert.ok(addedAuthCat);
+  assert.strictEqual(addedAuthCat?.nameEn, 'Security & Certify');
+});
+
+test('PC local search candidate filtering and category drop import work for files and folders', () => {
+  const candidates = [
+    {
+      id: 'pc-1',
+      kind: 'dir' as const,
+      displayName: 'KakaoTalk_Portable',
+      exeRelativePath: 'KakaoTalk_Portable\\KakaoTalk.exe',
+      sourceHint: 'Downloads\\KakaoTalk_Portable\\KakaoTalk.exe',
+    },
+    {
+      id: 'pc-2',
+      kind: 'file' as const,
+      displayName: 'VeraCrypt_Setup',
+      exeRelativePath: 'VeraCrypt_Setup_x64.exe',
+      sourceHint: 'Downloads\\VeraCrypt_Setup_x64.exe',
+    },
+  ];
+
+  assert.strictEqual(filterPcLocalCandidates(candidates, '').length, 2);
+  assert.strictEqual(filterPcLocalCandidates(candidates, 'veracrypt').length, 1);
+  assert.strictEqual(filterPcLocalCandidates(candidates, 'kakao')[0].id, 'pc-1');
+
+  const firstImport = addOrUpdateProgramFromPcCandidate(
+    DEFAULT_LAUNCHER_CONFIG.programs,
+    candidates[1],
+    'cat-utilities'
+  );
+  assert.strictEqual(firstImport.added, true);
+  assert.strictEqual(firstImport.programs.length, DEFAULT_LAUNCHER_CONFIG.programs.length + 1);
+  const inserted = firstImport.programs[firstImport.programs.length - 1];
+  assert.strictEqual(inserted.categoryId, 'cat-utilities');
+  assert.strictEqual(inserted.exeName, 'VeraCrypt_Setup_x64.exe');
+  assert.strictEqual(inserted.checked, true);
+
+  const duplicateImport = addOrUpdateProgramFromPcCandidate(
+    firstImport.programs,
+    candidates[1],
+    'cat-utilities'
+  );
+  assert.strictEqual(duplicateImport.added, false);
+  assert.strictEqual(duplicateImport.programs.length, firstImport.programs.length);
+});

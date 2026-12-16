@@ -2,7 +2,11 @@ import { useState } from 'react';
 import { X } from 'lucide-react';
 import type { CategoryFolder, Language } from '../types/launcher';
 import { UI_COPY } from '../data/i18n';
-import { SUGGESTED_CATEGORY_EMOJIS } from '../utils/launcherLogic';
+import {
+  SUGGESTED_CATEGORY_EMOJIS,
+  hasHangul,
+  suggestCategoryEnglishName,
+} from '../utils/launcherLogic';
 
 interface CategoryModalProps {
   lang: Language;
@@ -57,12 +61,18 @@ export function CategoryModal({
       setErrorMsg(t.validationRequired);
       return;
     }
+    const cleanKo = nameKo.trim();
+    const cleanEn = nameEn.trim();
+    const resolvedEn =
+      cleanEn && !hasHangul(cleanEn) && cleanEn.toLowerCase() !== cleanKo.toLowerCase()
+        ? cleanEn
+        : suggestCategoryEnglishName(cleanKo, cleanEn) || cleanKo;
     onSave({
       order: Number(order) > 0 ? Number(order) : nextOrder,
       emoji: emoji.trim() || '📁',
       folderName: folderName.trim(),
-      nameKo: nameKo.trim(),
-      nameEn: nameEn.trim() || nameKo.trim(),
+      nameKo: cleanKo,
+      nameEn: resolvedEn,
       descriptionKo: descriptionKo.trim(),
       descriptionEn: descriptionEn.trim(),
     });
@@ -185,9 +195,22 @@ export function CategoryModal({
                 value={nameKo}
                 onChange={(e) => {
                   const val = e.target.value;
+                  const prevSuggested = suggestCategoryEnglishName(nameKo, '');
                   setNameKo(val);
                   if (!initialCategory && folderName.trim() === `${order}.`) {
                     setFolderName(`${order}. ${val}`);
+                  }
+                  const trimmedEn = nameEn.trim();
+                  if (
+                    !trimmedEn ||
+                    hasHangul(trimmedEn) ||
+                    trimmedEn === nameKo.trim() ||
+                    trimmedEn === prevSuggested
+                  ) {
+                    const nextSuggested = suggestCategoryEnglishName(val, '');
+                    if (nextSuggested && nextSuggested !== val.trim()) {
+                      setNameEn(nextSuggested);
+                    }
                   }
                 }}
                 placeholder="개발도구"

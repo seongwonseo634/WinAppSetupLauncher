@@ -169,6 +169,16 @@ export const UI_COPY: Record<
     importJsonSuccess: string;
     importJsonErrorInvalid: string;
     importJsonErrorEmpty: string;
+    pcSearchPlaceholder: string;
+    pcSearchFolderBtn: string;
+    pcSearchScanningLabel: string;
+    pcSearchClearBtn: string;
+    pcSearchResultsHint: string;
+    pcSearchEmptyDropHint: string;
+    pcSearchNoMatch: string;
+    pcSearchFolderTag: string;
+    pcSearchFileTag: string;
+    pcSearchAddedNotice: string;
   }
 > = {
   ko: {
@@ -430,6 +440,16 @@ export const UI_COPY: Record<
     importJsonSuccess: 'JSON 구성을 성공적으로 가져왔습니다',
     importJsonErrorInvalid: '올바른 WinAppSetup JSON 구성 파일이 아닙니다. 파일 형식과 구조를 확인하세요.',
     importJsonErrorEmpty: '가져온 JSON 파일에 유효한 카테고리 정보가 없습니다.',
+    pcSearchPlaceholder: '내 PC 다운로드/폴더 내 설치 파일·폴더 검색 (예: Chrome, Kakao, 7z)...',
+    pcSearchFolderBtn: 'PC 폴더 검색',
+    pcSearchScanningLabel: '검색 중...',
+    pcSearchClearBtn: '지우기',
+    pcSearchResultsHint: '항목을 상단 빠른 카테고리 또는 좌측 서브폴더로 드래그 앤 드롭하세요',
+    pcSearchEmptyDropHint: 'PC 폴더를 선택하거나 탐색기에서 설치 폴더·실행 파일을 이곳 또는 카테고리에 드래그 앤 드롭하세요.',
+    pcSearchNoMatch: '검색어와 일치하는 PC 설치 폴더나 실행 파일이 없습니다.',
+    pcSearchFolderTag: '폴더',
+    pcSearchFileTag: '파일',
+    pcSearchAddedNotice: '카테고리에 추가했습니다.',
   },
   en: {
     appTitle: 'WinAppSetup',
@@ -690,5 +710,15 @@ export const UI_COPY: Record<
     importJsonSuccess: 'Imported launcher configuration from JSON',
     importJsonErrorInvalid: 'Invalid WinAppSetup JSON configuration file. Please check the JSON format.',
     importJsonErrorEmpty: 'The selected JSON file contains no valid categories.',
+    pcSearchPlaceholder: 'Search downloaded installers or folders on this PC (e.g. Chrome, 7z)...',
+    pcSearchFolderBtn: 'Search PC Folder',
+    pcSearchScanningLabel: 'Scanning...',
+    pcSearchClearBtn: 'Clear',
+    pcSearchResultsHint: 'Drag items onto Quick Filter pills above or Subfolders on the left',
+    pcSearchEmptyDropHint: 'Pick a PC folder (e.g. Downloads) or drop installer folders/files from Explorer here or onto any category.',
+    pcSearchNoMatch: 'No matching PC installer folders or files found.',
+    pcSearchFolderTag: 'Folder',
+    pcSearchFileTag: 'File',
+    pcSearchAddedNotice: 'added to category.',
   },
 };
