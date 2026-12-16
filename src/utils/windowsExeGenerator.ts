@@ -4111,18 +4111,31 @@ ${progInitLines}
                     StatusLabel.Width = Math.Max(100, FooterInstallBtn.Left - StatusLabel.Left - 14);
                 }
             }
-            if (FilterBarPanel != null && SelectedBadgeWell != null && SelectAllBtn != null && SilentCheck != null && SearchWell != null && SearchClearBtn != null)
+            if (FilterBarPanel != null && SelectedBadgeWell != null && SelectedCountLabel != null && SelectAllBtn != null && SilentCheck != null && SearchWell != null && SearchClearBtn != null)
             {
-                SelectedBadgeWell.Left = Math.Max(640, FilterBarPanel.ClientSize.Width - SelectedBadgeWell.Width - 14);
-                SelectAllBtn.Left = SelectedBadgeWell.Left - SelectAllBtn.Width - 10;
-                SilentCheck.Left = SelectAllBtn.Left - SilentCheck.Width - 8;
-                int searchMax = Math.Max(140, SilentCheck.Left - SearchClearBtn.Width - 34);
-                SearchWell.Width = Math.Min(350, searchMax);
-                SearchClearBtn.Left = SearchWell.Left + SearchWell.Width + 6;
-                SearchBox.Width = Math.Max(100, SearchWell.Width - 42);
-                if (SearchPlaceholderLabel != null)
+                int fbW = FilterBarPanel.ClientSize.Width;
+                if (fbW > 120)
                 {
-                    SearchPlaceholderLabel.Width = SearchBox.Width;
+                    Size badgeTextSz = TextRenderer.MeasureText(SelectedCountLabel.Text ?? "", SelectedCountLabel.Font);
+                    SelectedBadgeWell.Width = Math.Max(156, Math.Min(260, badgeTextSz.Width + 22));
+
+                    Size selBtnTextSz = TextRenderer.MeasureText(SelectAllBtn.Text ?? "", SelectAllBtn.Font);
+                    SelectAllBtn.Width = Math.Max(152, Math.Min(210, selBtnTextSz.Width + 26));
+
+                    Size silentChkSz = TextRenderer.MeasureText(SilentCheck.Text ?? "", SilentCheck.Font);
+                    SilentCheck.Width = Math.Max(156, Math.Min(210, silentChkSz.Width + 28));
+
+                    SelectedBadgeWell.Left = Math.Max(420, fbW - SelectedBadgeWell.Width - 14);
+                    SelectAllBtn.Left = SelectedBadgeWell.Left - SelectAllBtn.Width - 10;
+                    SilentCheck.Left = SelectAllBtn.Left - SilentCheck.Width - 8;
+                    int searchMax = Math.Max(110, SilentCheck.Left - SearchClearBtn.Width - 32);
+                    SearchWell.Width = Math.Min(350, searchMax);
+                    SearchClearBtn.Left = SearchWell.Left + SearchWell.Width + 6;
+                    SearchBox.Width = Math.Max(70, SearchWell.Width - 42);
+                    if (SearchPlaceholderLabel != null)
+                    {
+                        SearchPlaceholderLabel.Width = SearchBox.Width;
+                    }
                 }
             }
             if (PcSearchPanel != null && PcSearchWell != null && PcScopeBtn != null && PcPickDirBtn != null && PcSearchBtn != null && PcCopyCheck != null && PcClearBtn != null)
@@ -4726,7 +4739,6 @@ ${progInitLines}
             ThemeBtn.IconSize = 15;
             ThemeBtn.Text = IsDark ? (IsKorean ? "화이트" : "Light") : (IsKorean ? "다크" : "Dark");
             SidebarTitleLabel.Text = IsKorean ? "서브폴더 분류" : "Subfolders";
-            SelectAllBtn.Text = IsKorean ? "현재 목록 전체 선택" : "Select All Visible";
             SilentCheck.Text = IsKorean ? "무인(자동) 설치 인자 적용" : "Use silent install flags";
             DelayLabel.Text = IsKorean ? "설치 지연 (초)" : "Delay (sec)";
             FooterTestRunBtn.IconEmoji = "\\ud83e\\uddea";
@@ -4740,17 +4752,36 @@ ${progInitLines}
         private void UpdateSelectionCounts()
         {
             int sel = Programs.Count(p => p.Checked);
+            var visibleProgs = GetVisiblePrograms();
+            bool allVisibleChecked = visibleProgs.Count > 0 && visibleProgs.All(p => p.Checked);
             string installText = IsKorean
                 ? string.Format("\\u25b6 선택 항목 설치 ({0})", sel)
                 : string.Format("\\u25b6 Install Selected ({0})", sel);
             HeaderInstallBtn.Text = installText;
             FooterInstallBtn.Text = installText;
+            if (SelectAllBtn != null)
+            {
+                SelectAllBtn.Text = allVisibleChecked
+                    ? (IsKorean ? "현재 목록 전체 해제" : "Deselect All Visible")
+                    : (IsKorean ? "현재 목록 전체 선택" : "Select All Visible");
+                SelectAllBtn.IsSelected = allVisibleChecked;
+                SelectAllBtn.Enabled = visibleProgs.Count > 0;
+                SelectAllBtn.Invalidate();
+            }
             SelectedCountLabel.Text = IsKorean
-                ? string.Format("선택됨: {0}개", sel)
-                : string.Format("Selected: {0}", sel);
+                ? string.Format("전체 선택된 프로그램 항목: {0}개", sel)
+                : string.Format("Total Selected Items: {0}", sel);
+            if (SelectedBadgeWell != null)
+            {
+                SelectedBadgeWell.Invalidate();
+            }
             SidebarCountLabel.Text = Categories.Count.ToString();
             HeaderInstallBtn.Invalidate();
             FooterInstallBtn.Invalidate();
+            if (FilterBarPanel != null && FilterBarPanel.ClientSize.Width > 120)
+            {
+                LayoutResponsiveControls();
+            }
         }
 
         private void ShowDragGhost(string title, string subtitle, string badge, string emoji, Image iconBmp)

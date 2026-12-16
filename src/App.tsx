@@ -1889,6 +1889,8 @@ export default function App() {
 
                     <button
                       type="button"
+                      disabled={visibleIds.length === 0}
+                      aria-pressed={allVisibleSelected}
                       onClick={() =>
                         setConfig((prev) => ({
                           ...prev,
@@ -1899,7 +1901,11 @@ export default function App() {
                           ),
                         }))
                       }
-                      className="emboss-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg text-slate-800 dark:text-slate-100 whitespace-nowrap"
+                      className={`emboss-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
+                        allVisibleSelected
+                          ? 'border-blue-500/70 bg-sky-50/80 dark:bg-sky-950/45 text-blue-700 dark:text-sky-200'
+                          : 'text-slate-800 dark:text-slate-100'
+                      }`}
                     >
                       {allVisibleSelected ? (
                         <Square className="w-3.5 h-3.5" aria-hidden="true" />

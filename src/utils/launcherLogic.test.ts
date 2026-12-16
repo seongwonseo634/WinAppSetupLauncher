@@ -638,6 +638,18 @@ test('Windows .EXE generator and ZIP archive builder produce valid outputs', () 
   assert.ok(cs.includes('ClearSidebarReorderEdges'));
   assert.ok(cs.includes('CAT_REORDER|'));
   assert.ok(cs.includes('MultiSelect = false'));
+  assert.ok(cs.includes('현재 목록 전체 해제'));
+  assert.ok(cs.includes('Deselect All Visible'));
+  assert.ok(cs.includes('전체 선택된 프로그램 항목: {0}개'));
+  assert.ok(cs.includes('Total Selected Items: {0}'));
+  assert.ok(cs.includes('SelectAllBtn.IsSelected = allVisibleChecked;'));
+  assert.ok(cs.includes('SelectedBadgeWell.Width = Math.Max(156'));
+  assert.strictEqual(UI_COPY.ko.selectAllVisible, '현재 목록 전체 선택');
+  assert.strictEqual(UI_COPY.ko.deselectAllVisible, '현재 목록 전체 해제');
+  assert.strictEqual(UI_COPY.ko.selectedCountLabel, '전체 선택된 프로그램 항목');
+  assert.strictEqual(UI_COPY.en.selectAllVisible, 'Select All Visible');
+  assert.strictEqual(UI_COPY.en.deselectAllVisible, 'Deselect All Visible');
+  assert.strictEqual(UI_COPY.en.selectedCountLabel, 'Total Selected Items');
   assert.ok(cs.includes('primaryResolvedById'));
   assert.ok(cs.includes('autoTopSub'));
   assert.ok(!cs.includes('idKw.Contains(idTokLeaf)'));
