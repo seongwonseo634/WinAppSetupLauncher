@@ -2319,6 +2319,7 @@ ${emojiInitLines}
         private readonly List<PcFoundEntry> PcFoundItems = new List<PcFoundEntry>();
         private int PcSearchScopeMode = 0;
         private string PcCustomSearchDir = "";
+        private string PcLastSearchQuery = "";
         private int PcSearchTicket = 0;
         private bool PcSearchBusy = false;
         private EmbossedPanel GridOuterPanel;
@@ -3067,7 +3068,7 @@ ${progInitLines}
             PcSearchBtn = new EmbossedButton { Left = 604, Top = 9, Width = 86, Height = 32, Radius = 8, Variant = 1, Font = BoldUiFont };
             PcSearchBtn.Click += (s, e) => StartPcSearchAsync();
 
-            PcCopyCheck = new CheckBox { Left = 698, Top = 14, Width = 138, Height = 22, Checked = false, Cursor = Cursors.Hand, Font = SubUiFont };
+            PcCopyCheck = new CheckBox { Left = 694, Top = 14, Width = 142, Height = 22, Checked = false, Cursor = Cursors.Hand, Font = SubUiFont };
             PcClearBtn = new EmbossedButton { Left = 842, Top = 9, Width = 32, Height = 32, Radius = 8, Text = "×", Visible = false };
             PcClearBtn.Click += (s, e) => ClearPcSearchResults();
 
@@ -3996,7 +3997,16 @@ ${progInitLines}
                 PcSearchBtn.Text = PcSearchBusy ? (IsKorean ? "검색 중..." : "Searching...") : (IsKorean ? "PC 검색" : "Search PC");
                 PcCopyCheck.BackColor = Palette.Surface;
                 PcCopyCheck.ForeColor = Palette.FgSecondary;
-                PcCopyCheck.Text = IsKorean ? "대상 폴더로 복사" : "Copy to folder";
+                PcCopyCheck.Text = IsKorean ? "대상 폴더로 이동" : "Move to folder";
+                if (UiToolTip != null)
+                {
+                    UiToolTip.SetToolTip(
+                        PcCopyCheck,
+                        IsKorean
+                            ? "체크 시 선택한 서브폴더로 이동하며 원본 파일·폴더는 삭제됩니다."
+                            : "When checked, moves the file/folder to the target subfolder and deletes the original."
+                    );
+                }
                 PcResultsPanel.Palette = Palette;
                 PcResultsPanel.ZoneColor = Palette.Surface;
                 PcResultsPanel.AccentStart = Palette.AccentBlue;
@@ -4005,6 +4015,7 @@ ${progInitLines}
                 PcResultsHintLabel.ForeColor = Palette.AccentBlue;
                 PcResultsList.BackColor = Palette.InputBg;
                 PcResultsList.ForeColor = Palette.FgPrimary;
+                UpdatePcResultsLocalization();
             }
 
             SelectedBadgeWell.Palette = Palette;
@@ -7916,10 +7927,50 @@ ${progInitLines}
             });
         }
 
+        private void UpdatePcResultsLocalization()
+        {
+            if (PcResultsList != null)
+            {
+                for (int lvIdx = 0; lvIdx < PcResultsList.Items.Count; lvIdx++)
+                {
+                    ListViewItem lvRow = PcResultsList.Items[lvIdx];
+                    PcFoundEntry rowEntry = lvRow.Tag as PcFoundEntry;
+                    if (rowEntry != null && lvRow.SubItems.Count >= 2)
+                    {
+                        lvRow.SubItems[1].Text = (rowEntry.Kind == "DIR")
+                            ? (IsKorean ? "[폴더]" : "[Folder]")
+                            : (IsKorean ? "[파일]" : "[File]");
+                    }
+                }
+            }
+            if (PcResultsHintLabel == null) return;
+            if (PcSearchBusy)
+            {
+                PcResultsHintLabel.Text = IsKorean
+                    ? "내 PC에서 일치하는 설치 폴더 및 실행 파일을 검색하고 있습니다..."
+                    : "Searching your PC for matching installer folders and executables...";
+                return;
+            }
+            if (PcFoundItems.Count == 0)
+            {
+                string qDisp = string.IsNullOrEmpty(PcLastSearchQuery) ? "*" : PcLastSearchQuery;
+                PcResultsHintLabel.Text = IsKorean
+                    ? string.Format("'{0}'에 해당하는 설치 폴더나 실행 파일을 찾지 못했습니다.", qDisp)
+                    : string.Format("No matching installer folders or files found for '{0}'.", qDisp);
+            }
+            else
+            {
+                PcResultsHintLabel.Text = IsKorean
+                    ? string.Format("검색 결과 {0}개 — 항목을 상단 '퀵 필터' 또는 좌측 '서브폴더'로 드래그 앤 드롭하세요 (더블클릭: 현재 분류에 추가)", PcFoundItems.Count)
+                    : string.Format("Found {0} item(s) — drag onto top 'Quick Filter' or left 'Subfolders' (double-click to add to active)", PcFoundItems.Count);
+            }
+        }
+
         private void PopulatePcSearchResults(int ticket, string query, List<PcFoundEntry> results)
         {
             if (ticket != PcSearchTicket) return;
             PcSearchBusy = false;
+            PcLastSearchQuery = query ?? "";
             if (PcSearchBtn != null) PcSearchBtn.Text = IsKorean ? "PC 검색" : "Search PC";
             PcFoundItems.Clear();
             PcFoundItems.AddRange(results);
@@ -7954,22 +8005,39 @@ ${progInitLines}
             }
             PcResultsList.EndUpdate();
 
-            if (PcResultsHintLabel != null)
+            UpdatePcResultsLocalization();
+            LayoutResponsiveControls();
+        }
+
+        private static void ClearReadOnlyAttributes(string targetPath)
+        {
+            if (File.Exists(targetPath))
             {
-                if (results.Count == 0)
+                FileAttributes fAttrs = File.GetAttributes(targetPath);
+                if ((fAttrs & FileAttributes.ReadOnly) == FileAttributes.ReadOnly)
                 {
-                    PcResultsHintLabel.Text = IsKorean
-                        ? string.Format("'{0}'에 해당하는 설치 폴더나 실행 파일을 찾지 못했습니다.", string.IsNullOrEmpty(query) ? "*" : query)
-                        : string.Format("No matching installer folders or files found for '{0}'.", string.IsNullOrEmpty(query) ? "*" : query);
+                    File.SetAttributes(targetPath, fAttrs & ~FileAttributes.ReadOnly);
                 }
-                else
+                return;
+            }
+            if (!Directory.Exists(targetPath)) return;
+            foreach (string roFile in Directory.GetFiles(targetPath))
+            {
+                FileAttributes roAttrs = File.GetAttributes(roFile);
+                if ((roAttrs & FileAttributes.ReadOnly) == FileAttributes.ReadOnly)
                 {
-                    PcResultsHintLabel.Text = IsKorean
-                        ? string.Format("검색 결과 {0}개 — 항목을 상단 '퀵 필터' 또는 좌측 '서브폴더'로 드래그 앤 드롭하세요 (더블클릭: 현재 분류에 추가)", results.Count)
-                        : string.Format("Found {0} item(s) — drag onto top 'Quick Filter' or left 'Subfolders' (double-click to add to active)", results.Count);
+                    File.SetAttributes(roFile, roAttrs & ~FileAttributes.ReadOnly);
                 }
             }
-            LayoutResponsiveControls();
+            foreach (string roSubDir in Directory.GetDirectories(targetPath))
+            {
+                ClearReadOnlyAttributes(roSubDir);
+            }
+            FileAttributes dAttrs = File.GetAttributes(targetPath);
+            if ((dAttrs & FileAttributes.ReadOnly) == FileAttributes.ReadOnly)
+            {
+                File.SetAttributes(targetPath, dAttrs & ~FileAttributes.ReadOnly);
+            }
         }
 
         private static void CopyDirectoryRecursive(string sourceDir, string destDir)
@@ -7995,9 +8063,21 @@ ${progInitLines}
             bool isFile = !isDir && File.Exists(cleanSrc);
             if (!isDir && !isFile) return;
 
+            if (PathBox != null) BaseInstallerDir = PathBox.Text;
+            bool moveAndDeleteOriginal = (PcCopyCheck != null && PcCopyCheck.Checked);
+            string pcRootDir = ResolveRootCandidate(BaseInstallerDir);
+            if (moveAndDeleteOriginal && !string.IsNullOrEmpty(pcRootDir) && !Directory.Exists(pcRootDir))
+            {
+                try { Directory.CreateDirectory(pcRootDir); } catch { }
+            }
+            string pcCatDiskDir = (!string.IsNullOrEmpty(pcRootDir) && Directory.Exists(pcRootDir))
+                ? (FindCategoryDirInRoot(pcRootDir, targetCat) ?? Path.Combine(pcRootDir, targetCat.FolderName))
+                : "";
+
             string progTitle = "";
             string resolvedExeFull = "";
             string exeNameForCatalog = "";
+            bool movedAndDeleted = false;
 
             if (isDir)
             {
@@ -8016,31 +8096,60 @@ ${progInitLines}
                 progTitle = dirLeaf;
                 resolvedExeFull = pickedExe;
 
-                string rootDir = ResolveRootCandidate(BaseInstallerDir);
-                string catDiskDir = (!string.IsNullOrEmpty(rootDir) && Directory.Exists(rootDir))
-                    ? (FindCategoryDirInRoot(rootDir, targetCat) ?? Path.Combine(rootDir, targetCat.FolderName))
-                    : "";
-                if (PcCopyCheck != null && PcCopyCheck.Checked && !string.IsNullOrEmpty(catDiskDir))
+                if (moveAndDeleteOriginal && !string.IsNullOrEmpty(pcCatDiskDir))
                 {
-                    try
+                    string destAppDir = Path.Combine(pcCatDiskDir, dirLeaf);
+                    string srcDirNorm = cleanSrc.TrimEnd('\\\\');
+                    string destDirNorm = destAppDir.TrimEnd('\\\\');
+                    string relInDir = GetRelativeSubPath(cleanSrc, pickedExe);
+
+                    if (string.Equals(srcDirNorm, destDirNorm, StringComparison.OrdinalIgnoreCase))
                     {
-                        string destAppDir = Path.Combine(catDiskDir, dirLeaf);
-                        if (!string.Equals(cleanSrc.TrimEnd('\\\\'), destAppDir.TrimEnd('\\\\'), StringComparison.OrdinalIgnoreCase))
-                        {
-                            CopyDirectoryRecursive(cleanSrc, destAppDir);
-                        }
-                        string relInDir = GetRelativeSubPath(cleanSrc, pickedExe);
                         exeNameForCatalog = dirLeaf + "\\\\" + relInDir;
-                        resolvedExeFull = Path.Combine(destAppDir, relInDir);
+                        resolvedExeFull = pickedExe;
                     }
-                    catch
+                    else if (destDirNorm.StartsWith(srcDirNorm + "\\\\", StringComparison.OrdinalIgnoreCase))
                     {
                         exeNameForCatalog = pickedExe;
                     }
+                    else
+                    {
+                        try
+                        {
+                            Directory.CreateDirectory(pcCatDiskDir);
+                            CopyDirectoryRecursive(cleanSrc, destAppDir);
+                            string movedExeCheck = Path.Combine(destAppDir, relInDir);
+                            if (Directory.Exists(destAppDir) && File.Exists(movedExeCheck))
+                            {
+                                ClearReadOnlyAttributes(cleanSrc);
+                                Directory.Delete(cleanSrc, true);
+                                movedAndDeleted = !Directory.Exists(cleanSrc);
+                            }
+                            exeNameForCatalog = dirLeaf + "\\\\" + relInDir;
+                            resolvedExeFull = movedExeCheck;
+                        }
+                        catch (Exception pcDirEx)
+                        {
+                            if (Directory.Exists(destAppDir))
+                            {
+                                exeNameForCatalog = dirLeaf + "\\\\" + relInDir;
+                                resolvedExeFull = Path.Combine(destAppDir, relInDir);
+                            }
+                            else
+                            {
+                                exeNameForCatalog = pickedExe;
+                            }
+                            ShowStyledAlertDialog(
+                                this,
+                                IsKorean ? "폴더 이동 / 원본 삭제 오류" : "Move / Delete Original Error",
+                                pcDirEx.Message
+                            );
+                        }
+                    }
                 }
-                else if (!string.IsNullOrEmpty(catDiskDir) && pickedExe.StartsWith(catDiskDir.TrimEnd('\\\\') + "\\\\", StringComparison.OrdinalIgnoreCase))
+                else if (!string.IsNullOrEmpty(pcCatDiskDir) && pickedExe.StartsWith(pcCatDiskDir.TrimEnd('\\\\') + "\\\\", StringComparison.OrdinalIgnoreCase))
                 {
-                    exeNameForCatalog = GetRelativeSubPath(catDiskDir, pickedExe);
+                    exeNameForCatalog = GetRelativeSubPath(pcCatDiskDir, pickedExe);
                 }
                 else
                 {
@@ -8062,31 +8171,51 @@ ${progInitLines}
                 progTitle = Path.GetFileNameWithoutExtension(fileLeaf);
                 resolvedExeFull = cleanSrc;
 
-                string rootDir = ResolveRootCandidate(BaseInstallerDir);
-                string catDiskDir = (!string.IsNullOrEmpty(rootDir) && Directory.Exists(rootDir))
-                    ? (FindCategoryDirInRoot(rootDir, targetCat) ?? Path.Combine(rootDir, targetCat.FolderName))
-                    : "";
-                if (PcCopyCheck != null && PcCopyCheck.Checked && !string.IsNullOrEmpty(catDiskDir))
+                if (moveAndDeleteOriginal && !string.IsNullOrEmpty(pcCatDiskDir))
                 {
-                    try
+                    string destFilePath = Path.Combine(pcCatDiskDir, fileLeaf);
+                    if (string.Equals(cleanSrc, destFilePath, StringComparison.OrdinalIgnoreCase))
                     {
-                        Directory.CreateDirectory(catDiskDir);
-                        string destFilePath = Path.Combine(catDiskDir, fileLeaf);
-                        if (!string.Equals(cleanSrc, destFilePath, StringComparison.OrdinalIgnoreCase))
-                        {
-                            File.Copy(cleanSrc, destFilePath, true);
-                        }
                         exeNameForCatalog = fileLeaf;
                         resolvedExeFull = destFilePath;
                     }
-                    catch
+                    else
                     {
-                        exeNameForCatalog = cleanSrc;
+                        try
+                        {
+                            Directory.CreateDirectory(pcCatDiskDir);
+                            File.Copy(cleanSrc, destFilePath, true);
+                            if (File.Exists(destFilePath))
+                            {
+                                ClearReadOnlyAttributes(cleanSrc);
+                                File.Delete(cleanSrc);
+                                movedAndDeleted = !File.Exists(cleanSrc);
+                            }
+                            exeNameForCatalog = fileLeaf;
+                            resolvedExeFull = destFilePath;
+                        }
+                        catch (Exception pcFileEx)
+                        {
+                            if (File.Exists(destFilePath))
+                            {
+                                exeNameForCatalog = fileLeaf;
+                                resolvedExeFull = destFilePath;
+                            }
+                            else
+                            {
+                                exeNameForCatalog = cleanSrc;
+                            }
+                            ShowStyledAlertDialog(
+                                this,
+                                IsKorean ? "파일 이동 / 원본 삭제 오류" : "Move / Delete Original Error",
+                                pcFileEx.Message
+                            );
+                        }
                     }
                 }
-                else if (!string.IsNullOrEmpty(catDiskDir) && cleanSrc.StartsWith(catDiskDir.TrimEnd('\\\\') + "\\\\", StringComparison.OrdinalIgnoreCase))
+                else if (!string.IsNullOrEmpty(pcCatDiskDir) && cleanSrc.StartsWith(pcCatDiskDir.TrimEnd('\\\\') + "\\\\", StringComparison.OrdinalIgnoreCase))
                 {
-                    exeNameForCatalog = GetRelativeSubPath(catDiskDir, cleanSrc);
+                    exeNameForCatalog = GetRelativeSubPath(pcCatDiskDir, cleanSrc);
                 }
                 else
                 {
@@ -8108,8 +8237,8 @@ ${progInitLines}
                     NameEn = progTitle,
                     ExeName = exeNameForCatalog,
                     SilentArgs = "",
-                    DescriptionKo = cleanSrc,
-                    DescriptionEn = cleanSrc,
+                    DescriptionKo = movedAndDeleted ? exeNameForCatalog : cleanSrc,
+                    DescriptionEn = movedAndDeleted ? exeNameForCatalog : cleanSrc,
                     Checked = true,
                     UseFileIcon = true,
                     IsAutoScanned = true
@@ -8122,15 +8251,47 @@ ${progInitLines}
                 existingProg.UseFileIcon = true;
             }
 
+            if (movedAndDeleted)
+            {
+                for (int pcRemIdx = PcFoundItems.Count - 1; pcRemIdx >= 0; pcRemIdx--)
+                {
+                    if (string.Equals(PcFoundItems[pcRemIdx].FullPath.TrimEnd('\\\\'), cleanSrc.TrimEnd('\\\\'), StringComparison.OrdinalIgnoreCase))
+                    {
+                        PcFoundItems.RemoveAt(pcRemIdx);
+                    }
+                }
+                if (PcResultsList != null)
+                {
+                    for (int pcLvRem = PcResultsList.Items.Count - 1; pcLvRem >= 0; pcLvRem--)
+                    {
+                        PcFoundEntry lvTagEntry = PcResultsList.Items[pcLvRem].Tag as PcFoundEntry;
+                        if (lvTagEntry != null && string.Equals(lvTagEntry.FullPath.TrimEnd('\\\\'), cleanSrc.TrimEnd('\\\\'), StringComparison.OrdinalIgnoreCase))
+                        {
+                            PcResultsList.Items.RemoveAt(pcLvRem);
+                        }
+                    }
+                }
+                UpdatePcResultsLocalization();
+            }
+
             RefreshResolvedPathsCache();
             SaveCatalog();
             RefreshCategories();
             RefreshGrid();
             if (StatusLabel != null)
             {
-                StatusLabel.Text = IsKorean
-                    ? string.Format("'{0}' 항목을 '{1}' 카테고리에 추가했습니다.", progTitle, GetCatTitle(targetCat))
-                    : string.Format("Added '{0}' to '{1}'.", progTitle, GetCatTitle(targetCat));
+                if (movedAndDeleted)
+                {
+                    StatusLabel.Text = IsKorean
+                        ? string.Format("'{0}' 항목을 '{1}' 폴더로 이동(원본 삭제)했습니다.", progTitle, GetCatTitle(targetCat))
+                        : string.Format("Moved '{0}' to '{1}' (original removed).", progTitle, GetCatTitle(targetCat));
+                }
+                else
+                {
+                    StatusLabel.Text = IsKorean
+                        ? string.Format("'{0}' 항목을 '{1}' 카테고리에 추가했습니다.", progTitle, GetCatTitle(targetCat))
+                        : string.Format("Added '{0}' to '{1}'.", progTitle, GetCatTitle(targetCat));
+                }
             }
         }
 

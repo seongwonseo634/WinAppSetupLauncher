@@ -574,6 +574,11 @@ test('Windows .EXE generator and ZIP archive builder produce valid outputs', () 
   assert.ok(cs.includes('PcSearchBox'));
   assert.ok(cs.includes('PcResultsList'));
   assert.ok(cs.includes('StartPcSearchAsync'));
+  assert.ok(cs.includes('UpdatePcResultsLocalization'));
+  assert.ok(cs.includes('ClearReadOnlyAttributes'));
+  assert.ok(cs.includes('대상 폴더로 이동'));
+  assert.ok(cs.includes('Move to folder'));
+  assert.ok(cs.includes('Directory.Delete(cleanSrc, true)'));
   assert.ok(cs.includes('ImportPcPathIntoCategory'));
   assert.ok(cs.includes('PC_IMPORT|'));
   assert.ok(cs.includes('DataFormats.FileDrop'));
