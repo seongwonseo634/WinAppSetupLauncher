@@ -186,6 +186,11 @@ export default function App() {
 
   const [draggedProgramId, setDraggedProgramId] = useState<string | null>(null);
   const [draggedPcItemId, setDraggedPcItemId] = useState<string | null>(null);
+  const [externalFileDragActive, setExternalFileDragActive] = useState(false);
+  const [recentlyDroppedCategoryId, setRecentlyDroppedCategoryId] = useState<
+    string | null
+  >(null);
+  const [dropConfirmTick, setDropConfirmTick] = useState(0);
   const [dropRowTarget, setDropRowTarget] = useState<{
     id: string;
     position: 'before' | 'after';
@@ -201,6 +206,8 @@ export default function App() {
 
   const runnerTimerRef = useRef<number | null>(null);
   const dndNoticeTimerRef = useRef<number | null>(null);
+  const dropConfirmTimerRef = useRef<number | null>(null);
+  const externalDragCounterRef = useRef<number>(0);
   const backupNoticeTimerRef = useRef<number | null>(null);
   const jsonFileInputRef = useRef<HTMLInputElement | null>(null);
   const installDelayRef = useRef<number>(installDelaySeconds);
@@ -259,6 +266,9 @@ export default function App() {
       }
       if (dndNoticeTimerRef.current) {
         window.clearTimeout(dndNoticeTimerRef.current);
+      }
+      if (dropConfirmTimerRef.current) {
+        window.clearTimeout(dropConfirmTimerRef.current);
       }
       if (backupNoticeTimerRef.current) {
         window.clearTimeout(backupNoticeTimerRef.current);
@@ -719,9 +729,22 @@ export default function App() {
     }, 2800);
   };
 
+  const triggerDropConfirmFlash = (catId: string) => {
+    setRecentlyDroppedCategoryId(catId);
+    setDropConfirmTick((n) => n + 1);
+    if (dropConfirmTimerRef.current) {
+      window.clearTimeout(dropConfirmTimerRef.current);
+    }
+    dropConfirmTimerRef.current = window.setTimeout(() => {
+      setRecentlyDroppedCategoryId(null);
+    }, 700);
+  };
+
   const resetDragState = () => {
     setDraggedProgramId(null);
     setDraggedPcItemId(null);
+    setExternalFileDragActive(false);
+    externalDragCounterRef.current = 0;
     setDropRowTarget(null);
     setDropCategoryTargetId(null);
   };
@@ -740,6 +763,7 @@ export default function App() {
         catId
       ).programs,
     }));
+    triggerDropConfirmFlash(catId);
     const catLabel = getCategoryDisplayName(targetCat, lang);
     showDndToast(
       `${candidate.displayName} → ${catLabel} ${t.pcSearchAddedNotice}`
@@ -1144,6 +1168,7 @@ export default function App() {
           ...prev,
           programs: moveProgramToCategory(prev.programs, payload, catId),
         }));
+        triggerDropConfirmFlash(catId);
         const progLabel = lang === 'ko' ? srcProg.nameKo : srcProg.nameEn;
         const catLabel = targetCat
           ? getCategoryDisplayName(targetCat, lang)
@@ -1157,9 +1182,44 @@ export default function App() {
   const visibleIds = visiblePrograms.map((p) => p.id);
   const allVisibleSelected =
     visiblePrograms.length > 0 && visiblePrograms.every((p) => p.checked);
+  const isAnyCategoryDragActive =
+    draggedPcItemId !== null ||
+    draggedProgramId !== null ||
+    externalFileDragActive;
 
   return (
-    <div className="min-h-screen flex flex-col zone-canvas text-slate-900 dark:text-slate-100">
+    <div
+      onDragEnter={(e) => {
+        if (
+          !draggedPcItemId &&
+          !draggedProgramId &&
+          e.dataTransfer.types.includes('Files')
+        ) {
+          externalDragCounterRef.current += 1;
+          setExternalFileDragActive(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (
+          !draggedPcItemId &&
+          !draggedProgramId &&
+          e.dataTransfer.types.includes('Files')
+        ) {
+          externalDragCounterRef.current = Math.max(
+            0,
+            externalDragCounterRef.current - 1
+          );
+          if (externalDragCounterRef.current === 0) {
+            setExternalFileDragActive(false);
+          }
+        }
+      }}
+      onDrop={() => {
+        externalDragCounterRef.current = 0;
+        setExternalFileDragActive(false);
+      }}
+      className="min-h-screen flex flex-col zone-canvas text-slate-900 dark:text-slate-100"
+    >
       <HeaderBar
         lang={lang}
         activeTab={activeTab}
@@ -1339,8 +1399,16 @@ export default function App() {
                 const isDropTarget =
                   dropCategoryTargetId === cat.id &&
                   (draggedPcItemId !== null ||
+                    externalFileDragActive ||
                     (draggedProgramId !== null &&
                       draggedProg?.categoryId !== cat.id));
+                const isDropReady =
+                  !isDropTarget &&
+                  isAnyCategoryDragActive &&
+                  (draggedPcItemId !== null ||
+                    externalFileDragActive ||
+                    draggedProg?.categoryId !== cat.id);
+                const isConfirmedFlash = recentlyDroppedCategoryId === cat.id;
 
                 return (
                   <button
@@ -1356,17 +1424,41 @@ export default function App() {
                       }
                     }}
                     onDrop={(e) => void handleCategoryDrop(e, cat.id)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                    className={`relative inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] origin-center whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                       isDropTarget
-                        ? 'ring-2 ring-cyan-500 bg-sky-100 dark:bg-sky-900/60 text-cyan-800 dark:text-cyan-200 font-semibold'
+                        ? 'dnd-drop-target-active scale-[1.08] ring-2 ring-cyan-400 bg-sky-100 dark:bg-sky-900/75 text-cyan-800 dark:text-cyan-100 font-semibold z-10'
+                        : isConfirmedFlash
+                        ? 'dnd-drop-confirm-flash emboss-btn-emerald text-white font-semibold z-10'
+                        : isDropReady
+                        ? 'dnd-drop-target-ready scale-[1.02] emboss-btn text-sky-700 dark:text-sky-200 border-cyan-400/70'
                         : isSelected
                         ? 'emboss-btn-primary text-white font-semibold'
                         : 'emboss-btn text-slate-700 dark:text-slate-200 hover:text-blue-700 dark:hover:text-sky-300'
                     }`}
                   >
-                    <span>{getCategoryDisplayName(cat, lang)}</span>
+                    {isConfirmedFlash && (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]"
+                        >
+                          <span
+                            key={`qf-ripple-${dropConfirmTick}`}
+                            className="dnd-drop-ripple"
+                          />
+                        </span>
+                        <span
+                          key={`qf-ring-${dropConfirmTick}`}
+                          aria-hidden="true"
+                          className="dnd-drop-ripple-ring"
+                        />
+                      </>
+                    )}
+                    <span className="relative z-10">
+                      {getCategoryDisplayName(cat, lang)}
+                    </span>
                     <span
-                      className={`tabular-nums text-[11px] font-bold px-1.5 py-0.5 rounded-full ${
+                      className={`relative z-10 tabular-nums text-[11px] font-bold px-1.5 py-0.5 rounded-full ${
                         isSelected && !isDropTarget
                           ? 'bg-white/20 text-white'
                           : 'bg-slate-200/80 dark:bg-slate-700/80 text-slate-700 dark:text-slate-200'
@@ -1530,8 +1622,16 @@ export default function App() {
                     const isDropCatTarget =
                       dropCategoryTargetId === cat.id &&
                       (draggedPcItemId !== null ||
+                        externalFileDragActive ||
                         (draggedProgramId !== null &&
                           draggedProg?.categoryId !== cat.id));
+                    const isDropCatReady =
+                      !isDropCatTarget &&
+                      isAnyCategoryDragActive &&
+                      (draggedPcItemId !== null ||
+                        externalFileDragActive ||
+                        draggedProg?.categoryId !== cat.id);
+                    const isConfirmedCatFlash = recentlyDroppedCategoryId === cat.id;
 
                     return (
                       <div
@@ -1545,28 +1645,52 @@ export default function App() {
                           }
                         }}
                         onDrop={(e) => void handleCategoryDrop(e, cat.id)}
-                        className={`group flex items-center gap-1.5 rounded-lg transition-all ${
+                        className={`group flex items-center gap-1.5 rounded-lg transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] origin-left ${
                           isDropCatTarget
-                            ? 'ring-2 ring-cyan-500 bg-sky-100/80 dark:bg-sky-900/50 scale-[1.02] p-0.5 -m-0.5'
+                            ? 'dnd-drop-target-active scale-[1.04] bg-sky-100/85 dark:bg-sky-900/60 p-0.5 -m-0.5'
+                            : isConfirmedCatFlash
+                            ? 'dnd-drop-confirm-flash bg-emerald-100/80 dark:bg-emerald-900/45 p-0.5 -m-0.5'
+                            : isDropCatReady
+                            ? 'dnd-drop-target-ready'
                             : ''
                         }`}
                       >
                         <button
                           type="button"
                           onClick={() => setActiveCategoryId(cat.id)}
-                          className={`flex-1 min-w-0 flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm font-medium text-left ${
+                          className={`relative flex-1 min-w-0 flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm font-medium text-left transition-all duration-200 ${
                             isDropCatTarget
-                              ? 'emboss-btn border-cyan-500 text-cyan-800 dark:text-cyan-200 font-semibold'
+                              ? 'emboss-btn border-cyan-400 text-cyan-800 dark:text-cyan-100 font-semibold'
+                              : isConfirmedCatFlash
+                              ? 'emboss-btn-emerald font-semibold text-white'
                               : isSelected
                               ? 'emboss-btn-primary font-semibold'
                               : 'emboss-btn text-slate-800 dark:text-slate-100'
                           }`}
                         >
-                          <span className="truncate">
+                          {isConfirmedCatFlash && (
+                            <>
+                              <span
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]"
+                              >
+                                <span
+                                  key={`sb-ripple-${dropConfirmTick}`}
+                                  className="dnd-drop-ripple"
+                                />
+                              </span>
+                              <span
+                                key={`sb-ring-${dropConfirmTick}`}
+                                aria-hidden="true"
+                                className="dnd-drop-ripple-ring"
+                              />
+                            </>
+                          )}
+                          <span className="relative z-10 truncate">
                             {getCategoryDisplayName(cat, lang)}
                           </span>
                           <span
-                            className={`text-xs tabular-nums shrink-0 ${
+                            className={`relative z-10 text-xs tabular-nums shrink-0 ${
                               isSelected && !isDropCatTarget
                                 ? 'text-blue-100'
                                 : 'text-slate-500 dark:text-slate-400'
@@ -1671,9 +1795,11 @@ export default function App() {
                   }}
                   onDragLeave={() => setPcTrayDragOver(false)}
                   onDrop={(e) => void handlePcTrayDrop(e)}
-                  className={`emboss-panel zone-surface zone-accent-indigo rounded-xl p-3.5 space-y-2.5 transition-all ${
+                  className={`emboss-panel zone-surface zone-accent-indigo rounded-xl p-3.5 space-y-2.5 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                     pcTrayDragOver
-                      ? 'ring-2 ring-cyan-500 bg-sky-50/70 dark:bg-sky-950/40'
+                      ? 'dnd-drop-target-active scale-[1.01] bg-sky-50/80 dark:bg-sky-950/50'
+                      : externalFileDragActive
+                      ? 'dnd-drop-target-ready'
                       : ''
                   }`}
                 >
@@ -1736,8 +1862,12 @@ export default function App() {
                       </div>
 
                       {filteredPcItems.length > 0 && (
-                        <div className="flex flex-wrap gap-2 max-h-36 overflow-y-auto pr-1">
-                          {filteredPcItems.map((item) => (
+                        <div className="flex flex-wrap gap-2 max-h-36 overflow-y-auto p-1">
+                          {filteredPcItems.map((item) => {
+                            const isPcItemDragging = draggedPcItemId === item.id;
+                            const isOtherPcItemDragging =
+                              draggedPcItemId !== null && draggedPcItemId !== item.id;
+                            return (
                             <div
                               key={item.id}
                               draggable
@@ -1755,7 +1885,13 @@ export default function App() {
                                 }
                               }}
                               title={item.sourceHint}
-                              className="emboss-btn inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs cursor-grab active:cursor-grabbing max-w-full"
+                              className={`emboss-btn inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs cursor-grab active:cursor-grabbing max-w-full transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                                isPcItemDragging
+                                  ? 'scale-95 opacity-55 ring-2 ring-cyan-400 shadow-lg'
+                                  : isOtherPcItemDragging
+                                  ? 'opacity-70 scale-[0.98]'
+                                  : 'hover:scale-[1.04] hover:-translate-y-0.5'
+                              }`}
                             >
                               {item.iconDataUrl ? (
                                 <img
@@ -1778,7 +1914,8 @@ export default function App() {
                                   : t.pcSearchFileTag}
                               </span>
                             </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </div>

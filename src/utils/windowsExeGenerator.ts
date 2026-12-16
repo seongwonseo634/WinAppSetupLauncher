@@ -794,11 +794,21 @@ ${emojiInitLines}
         public bool AlignLeftText;
         public int Radius = 8;
         public bool IsDropTarget;
+        public bool IsDropReady;
+        public bool IsDropSuccess;
         public bool IsSelected;
         public DialogResult DialogResult { get; set; }
 
         private bool IsHovered;
         private bool IsPressed;
+        private float DropScaleAnim = 0f;
+        private float DropPulsePhase = 0f;
+        private float DropSpringPos = 0f;
+        private float DropSpringVel = 0f;
+        private float DropRippleProgress = 0f;
+        private Point DropRippleOrigin = Point.Empty;
+        private int DropSuccessTicks = 0;
+        private System.Windows.Forms.Timer DropAnimTimer;
 
         public EmbossedButton()
         {
@@ -811,6 +821,113 @@ ${emojiInitLines}
                 true
             );
             Cursor = Cursors.Hand;
+        }
+
+        private void EnsureDropAnimTimer()
+        {
+            if (DropAnimTimer == null)
+            {
+                DropAnimTimer = new System.Windows.Forms.Timer();
+                DropAnimTimer.Interval = 20;
+                DropAnimTimer.Tick += OnDropAnimTick;
+            }
+            if (!DropAnimTimer.Enabled)
+            {
+                DropAnimTimer.Start();
+            }
+        }
+
+        private void OnDropAnimTick(object sender, EventArgs e)
+        {
+            if (IsDisposed)
+            {
+                if (DropAnimTimer != null) DropAnimTimer.Stop();
+                return;
+            }
+            if (DropSuccessTicks > 0)
+            {
+                DropSuccessTicks--;
+                if (DropSuccessTicks == 0)
+                {
+                    IsDropSuccess = false;
+                }
+            }
+            float targetScale = (IsDropTarget || IsDropSuccess) ? 1.0f : (IsDropReady ? 0.35f : 0f);
+            DropScaleAnim += (targetScale - DropScaleAnim) * 0.24f;
+            if (Math.Abs(targetScale - DropScaleAnim) < 0.015f)
+            {
+                DropScaleAnim = targetScale;
+            }
+            if (IsDropSuccess || Math.Abs(DropSpringPos) > 0.008f || Math.Abs(DropSpringVel) > 0.008f)
+            {
+                float springForce = -0.24f * DropSpringPos;
+                DropSpringVel = (DropSpringVel + springForce) * 0.80f;
+                DropSpringPos += DropSpringVel;
+                if (Math.Abs(DropSpringPos) <= 0.008f && Math.Abs(DropSpringVel) <= 0.008f)
+                {
+                    DropSpringPos = 0f;
+                    DropSpringVel = 0f;
+                }
+            }
+            if (DropRippleProgress > 0f)
+            {
+                DropRippleProgress += 0.044f;
+                if (DropRippleProgress >= 1.0f)
+                {
+                    DropRippleProgress = 0f;
+                }
+            }
+            DropPulsePhase += 0.24f;
+            if (DropPulsePhase > 6.283185f) DropPulsePhase -= 6.283185f;
+            Invalidate();
+
+            if (!IsDropTarget && !IsDropReady && !IsDropSuccess && DropScaleAnim <= 0.01f && DropRippleProgress <= 0f && DropSpringPos == 0f && DropSpringVel == 0f)
+            {
+                DropScaleAnim = 0f;
+                if (DropAnimTimer != null) DropAnimTimer.Stop();
+            }
+        }
+
+        public void SetDropVisual(bool ready, bool active)
+        {
+            IsDropReady = ready;
+            IsDropTarget = active;
+            if (ready || active || IsDropSuccess || DropScaleAnim > 0.01f || DropRippleProgress > 0f)
+            {
+                EnsureDropAnimTimer();
+            }
+            Invalidate();
+        }
+
+        public void FlashDropSuccess()
+        {
+            FlashDropSuccessAt(Point.Empty);
+        }
+
+        public void FlashDropSuccessAt(Point clientOrigin)
+        {
+            IsDropReady = false;
+            IsDropTarget = false;
+            IsDropSuccess = true;
+            DropSuccessTicks = 28;
+            DropScaleAnim = 0.25f;
+            DropSpringPos = -0.68f;
+            DropSpringVel = 0.44f;
+            DropRippleProgress = 0.02f;
+            DropRippleOrigin = clientOrigin;
+            EnsureDropAnimTimer();
+            Invalidate();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && DropAnimTimer != null)
+            {
+                DropAnimTimer.Stop();
+                DropAnimTimer.Dispose();
+                DropAnimTimer = null;
+            }
+            base.Dispose(disposing);
         }
 
         protected override Size DefaultSize
@@ -908,7 +1025,18 @@ ${emojiInitLines}
 
             pevent.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             int yOffset = (IsPressed && Enabled) ? 2 : ((IsHovered && Enabled) ? 0 : 1);
-            Rectangle rect = new Rectangle(0, yOffset, ClientRectangle.Width - 2, ClientRectangle.Height - 4);
+            double pulseWave = 0.5 + 0.5 * Math.Sin(DropPulsePhase);
+            double springExpand = DropSpringPos * 3.2;
+            int scaleExpand = (int)Math.Round(DropScaleAnim * (2.0 + (IsDropTarget ? 1.1 * pulseWave : 0.25)) + springExpand);
+            int baseInset = AllowDrop ? 3 : 2;
+            int insetX = Math.Max(0, Math.Min(baseInset + 2, baseInset - scaleExpand));
+            int insetY = Math.Max(0, Math.Min(baseInset + 2, baseInset - scaleExpand));
+            Rectangle rect = new Rectangle(
+                insetX,
+                Math.Max(0, yOffset + insetY - 1),
+                Math.Max(8, ClientRectangle.Width - insetX * 2 - 1),
+                Math.Max(8, ClientRectangle.Height - insetY * 2 - 2)
+            );
 
             if (Variant == 6)
             {
@@ -1031,6 +1159,25 @@ ${emojiInitLines}
                 }
             }
 
+            if (IsDropSuccess)
+            {
+                topCol = Palette.TintEmerald;
+                botCol = Palette.EmeraldTop;
+                borderCol = Palette.AccentEmerald;
+                fgCol = Color.White;
+            }
+            else if (IsDropTarget && Variant != 5)
+            {
+                topCol = Palette.TintSky;
+                botCol = GdiHelper.AdjustColor(Palette.TintSky, -10);
+                borderCol = Palette.AccentBlue;
+                fgCol = Palette.AccentBlue;
+            }
+            else if (IsDropReady && Variant != 5 && Variant != 1)
+            {
+                borderCol = Palette.AccentBlue;
+            }
+
             if (!Enabled)
             {
                 fgCol = Palette.FgSecondary;
@@ -1059,9 +1206,84 @@ ${emojiInitLines}
                     pevent.Graphics.FillPath(grad, path);
                 }
 
-                using (var borderPen = new Pen(borderCol, (IsDropTarget || IsSelected || (IsHovered && Enabled)) ? 1.8f : 1f))
+                if (DropRippleProgress > 0f && DropRippleProgress < 1f)
                 {
-                    pevent.Graphics.DrawPath(borderPen, path);
+                    GraphicsState gRippleState = pevent.Graphics.Save();
+                    try
+                    {
+                        pevent.Graphics.SetClip(path, CombineMode.Intersect);
+                        float ripCx = DropRippleOrigin.IsEmpty
+                            ? (rect.X + rect.Width * 0.5f)
+                            : Math.Max(rect.Left, Math.Min(rect.Right, DropRippleOrigin.X));
+                        float ripCy = DropRippleOrigin.IsEmpty
+                            ? (rect.Y + rect.Height * 0.5f)
+                            : Math.Max(rect.Top, Math.Min(rect.Bottom, DropRippleOrigin.Y));
+                        float ripMaxR = (float)Math.Sqrt(rect.Width * rect.Width + rect.Height * rect.Height) * 0.92f;
+                        float rpInv = 1f - DropRippleProgress;
+                        float rpEase = 1f - rpInv * rpInv * rpInv;
+                        float ripR1 = Math.Max(4f, ripMaxR * rpEase);
+                        int ripAlpha1 = Math.Max(0, Math.Min(255, (int)(175 * rpInv)));
+                        if (ripAlpha1 > 4)
+                        {
+                            using (var ripFillBrush = new SolidBrush(Color.FromArgb((int)(ripAlpha1 * 0.42f), Color.White)))
+                            {
+                                pevent.Graphics.FillEllipse(ripFillBrush, ripCx - ripR1, ripCy - ripR1, ripR1 * 2f, ripR1 * 2f);
+                            }
+                            using (var ripRingPen1 = new Pen(Color.FromArgb(ripAlpha1, Color.FromArgb(167, 243, 208)), 2.2f))
+                            {
+                                pevent.Graphics.DrawEllipse(ripRingPen1, ripCx - ripR1, ripCy - ripR1, ripR1 * 2f, ripR1 * 2f);
+                            }
+                        }
+                        if (DropRippleProgress > 0.16f)
+                        {
+                            float rp2 = (DropRippleProgress - 0.16f) / 0.84f;
+                            float rp2Inv = 1f - rp2;
+                            float rp2Ease = 1f - rp2Inv * rp2Inv;
+                            float ripR2 = Math.Max(3f, ripMaxR * 0.85f * rp2Ease);
+                            int ripAlpha2 = Math.Max(0, Math.Min(255, (int)(145 * rp2Inv)));
+                            if (ripAlpha2 > 4)
+                            {
+                                using (var ripRingPen2 = new Pen(Color.FromArgb(ripAlpha2, Color.White), 1.6f))
+                                {
+                                    pevent.Graphics.DrawEllipse(ripRingPen2, ripCx - ripR2, ripCy - ripR2, ripR2 * 2f, ripR2 * 2f);
+                                }
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        pevent.Graphics.Restore(gRippleState);
+                    }
+                }
+
+                if (IsDropTarget || IsDropSuccess || DropScaleAnim > 0.35f)
+                {
+                    int pulseAlpha = IsDropSuccess ? 225 : (int)(110 + 135 * pulseWave);
+                    Color pulseCol = IsDropSuccess ? Palette.AccentEmerald : Palette.AccentBlue;
+                    using (var glowBrush = new SolidBrush(Color.FromArgb((int)(pulseAlpha * 0.20f), pulseCol)))
+                    {
+                        pevent.Graphics.FillPath(glowBrush, path);
+                    }
+                    using (var glowPen = new Pen(Color.FromArgb(pulseAlpha, pulseCol), 2.4f))
+                    {
+                        pevent.Graphics.DrawPath(glowPen, path);
+                    }
+                }
+                else if (IsDropReady)
+                {
+                    int readyAlpha = (int)(85 + 115 * pulseWave);
+                    using (var readyPen = new Pen(Color.FromArgb(readyAlpha, Palette.AccentBlue), 1.5f))
+                    {
+                        readyPen.DashStyle = DashStyle.Dash;
+                        pevent.Graphics.DrawPath(readyPen, path);
+                    }
+                }
+                else
+                {
+                    using (var borderPen = new Pen(borderCol, (IsSelected || (IsHovered && Enabled)) ? 1.8f : 1f))
+                    {
+                        pevent.Graphics.DrawPath(borderPen, path);
+                    }
                 }
 
                 if (!IsPressed)
@@ -1074,6 +1296,27 @@ ${emojiInitLines}
                     using (var botPen = new Pen(botBev, 1f))
                     {
                         pevent.Graphics.DrawLine(botPen, rect.Left + Radius, rect.Bottom - 1, bevelEnd, rect.Bottom - 1);
+                    }
+                }
+            }
+
+            if (DropRippleProgress > 0f && DropRippleProgress < 0.78f)
+            {
+                float outerNorm = DropRippleProgress / 0.78f;
+                int outerGrow = (int)Math.Round(outerNorm * 3.0f);
+                int outerAlpha = Math.Max(0, Math.Min(255, (int)(185 * (1f - outerNorm))));
+                Rectangle outerRipRect = new Rectangle(
+                    Math.Max(0, rect.X - outerGrow),
+                    Math.Max(0, rect.Y - outerGrow),
+                    Math.Min(ClientRectangle.Width - 1, rect.Width + outerGrow * 2),
+                    Math.Min(ClientRectangle.Height - 1, rect.Height + outerGrow * 2)
+                );
+                if (outerAlpha > 4 && outerRipRect.Width > 8 && outerRipRect.Height > 8)
+                {
+                    using (var outerRipPath = GdiHelper.RoundedRect(outerRipRect, Radius + outerGrow))
+                    using (var outerRipPen = new Pen(Color.FromArgb(outerAlpha, Palette.AccentEmerald), 1.8f))
+                    {
+                        pevent.Graphics.DrawPath(outerRipPen, outerRipPath);
                     }
                 }
             }
@@ -2292,6 +2535,10 @@ ${emojiInitLines}
         private Label SidebarCountLabel;
         private Panel SidebarScrollPanel;
         private readonly List<EmbossedButton> CategoryButtons = new List<EmbossedButton>();
+        private readonly List<EmbossedButton> QuickFilterCategoryButtons = new List<EmbossedButton>();
+        private string RecentlyDroppedCategoryId = "";
+        private DateTime RecentlyDroppedUntilUtc = DateTime.MinValue;
+        private Point RecentlyDroppedScreenPt = Point.Empty;
 
         private Panel ContentAreaPanel;
         private EmbossedPanel FilterBarPanel;
@@ -3133,7 +3380,15 @@ ${progInitLines}
                 var dragPcEntry = dragLvItem.Tag as PcFoundEntry;
                 if (dragPcEntry == null) return;
                 string pcDragPayload = "PC_IMPORT|" + dragPcEntry.Kind + "|" + dragPcEntry.FullPath;
-                PcResultsList.DoDragDrop(pcDragPayload, DragDropEffects.Copy);
+                BroadcastPcDragFeedback(true);
+                try
+                {
+                    PcResultsList.DoDragDrop(pcDragPayload, DragDropEffects.Copy);
+                }
+                finally
+                {
+                    BroadcastPcDragFeedback(false);
+                }
             };
             PcResultsList.DoubleClick += (s, e) =>
             {
@@ -4205,13 +4460,16 @@ ${progInitLines}
                     RefreshGrid();
                 };
                 btn.AllowDrop = true;
+                if (!string.IsNullOrEmpty(RecentlyDroppedCategoryId) && RecentlyDroppedCategoryId == catId && DateTime.UtcNow < RecentlyDroppedUntilUtc)
+                {
+                    btn.FlashDropSuccessAt(btn.IsHandleCreated && !RecentlyDroppedScreenPt.IsEmpty ? btn.PointToClient(RecentlyDroppedScreenPt) : Point.Empty);
+                }
                 btn.DragEnter += (s, e) =>
                 {
                     if (e.Data.GetDataPresent(DataFormats.FileDrop))
                     {
                         e.Effect = DragDropEffects.Copy;
-                        btn.IsDropTarget = true;
-                        btn.Invalidate();
+                        btn.SetDropVisual(true, true);
                     }
                     else if (e.Data.GetDataPresent(typeof(string)))
                     {
@@ -4219,8 +4477,7 @@ ${progInitLines}
                         e.Effect = (!string.IsNullOrEmpty(entStr) && entStr.StartsWith("PC_IMPORT|", StringComparison.Ordinal))
                             ? DragDropEffects.Copy
                             : DragDropEffects.Move;
-                        btn.IsDropTarget = true;
-                        btn.Invalidate();
+                        btn.SetDropVisual(true, true);
                     }
                     else
                     {
@@ -4229,13 +4486,15 @@ ${progInitLines}
                 };
                 btn.DragLeave += (s, e) =>
                 {
-                    btn.IsDropTarget = false;
-                    btn.Invalidate();
+                    btn.SetDropVisual(btn.IsDropReady, false);
                 };
                 btn.DragDrop += (s, e) =>
                 {
-                    btn.IsDropTarget = false;
-                    btn.Invalidate();
+                    BroadcastPcDragFeedback(false);
+                    RecentlyDroppedCategoryId = catId;
+                    RecentlyDroppedUntilUtc = DateTime.UtcNow.AddMilliseconds(260);
+                    RecentlyDroppedScreenPt = new Point(e.X, e.Y);
+                    btn.FlashDropSuccessAt(btn.PointToClient(RecentlyDroppedScreenPt));
                     if (e.Data.GetDataPresent(DataFormats.FileDrop))
                     {
                         var dropPaths = e.Data.GetData(DataFormats.FileDrop) as string[];
@@ -4296,10 +4555,31 @@ ${progInitLines}
             RefreshQuickFilterPills();
         }
 
+        private void BroadcastPcDragFeedback(bool ready)
+        {
+            for (int cbIdx = 0; cbIdx < CategoryButtons.Count; cbIdx++)
+            {
+                EmbossedButton cbBtn = CategoryButtons[cbIdx];
+                if (cbBtn != null && cbBtn.AllowDrop)
+                {
+                    cbBtn.SetDropVisual(ready, false);
+                }
+            }
+            for (int qfIdx = 0; qfIdx < QuickFilterCategoryButtons.Count; qfIdx++)
+            {
+                EmbossedButton qfTargetBtn = QuickFilterCategoryButtons[qfIdx];
+                if (qfTargetBtn != null && qfTargetBtn.AllowDrop)
+                {
+                    qfTargetBtn.SetDropVisual(ready, false);
+                }
+            }
+        }
+
         private void RefreshQuickFilterPills()
         {
             if (QuickFilterFlowPanel == null || Palette == null) return;
             QuickFilterFlowPanel.SuspendLayout();
+            QuickFilterCategoryButtons.Clear();
             while (QuickFilterFlowPanel.Controls.Count > 0)
             {
                 Control qfOldCtrl = QuickFilterFlowPanel.Controls[0];
@@ -4361,13 +4641,16 @@ ${progInitLines}
                     RefreshGrid();
                 };
                 qfBtn.AllowDrop = true;
+                if (!string.IsNullOrEmpty(RecentlyDroppedCategoryId) && RecentlyDroppedCategoryId == qfCatId && DateTime.UtcNow < RecentlyDroppedUntilUtc)
+                {
+                    qfBtn.FlashDropSuccessAt(qfBtn.IsHandleCreated && !RecentlyDroppedScreenPt.IsEmpty ? qfBtn.PointToClient(RecentlyDroppedScreenPt) : Point.Empty);
+                }
                 qfBtn.DragEnter += (s, e) =>
                 {
                     if (e.Data.GetDataPresent(DataFormats.FileDrop))
                     {
                         e.Effect = DragDropEffects.Copy;
-                        qfBtn.IsDropTarget = true;
-                        qfBtn.Invalidate();
+                        qfBtn.SetDropVisual(true, true);
                     }
                     else if (e.Data.GetDataPresent(typeof(string)))
                     {
@@ -4375,8 +4658,7 @@ ${progInitLines}
                         e.Effect = (!string.IsNullOrEmpty(qfEntStr) && qfEntStr.StartsWith("PC_IMPORT|", StringComparison.Ordinal))
                             ? DragDropEffects.Copy
                             : DragDropEffects.Move;
-                        qfBtn.IsDropTarget = true;
-                        qfBtn.Invalidate();
+                        qfBtn.SetDropVisual(true, true);
                     }
                     else
                     {
@@ -4385,13 +4667,15 @@ ${progInitLines}
                 };
                 qfBtn.DragLeave += (s, e) =>
                 {
-                    qfBtn.IsDropTarget = false;
-                    qfBtn.Invalidate();
+                    qfBtn.SetDropVisual(qfBtn.IsDropReady, false);
                 };
                 qfBtn.DragDrop += (s, e) =>
                 {
-                    qfBtn.IsDropTarget = false;
-                    qfBtn.Invalidate();
+                    BroadcastPcDragFeedback(false);
+                    RecentlyDroppedCategoryId = qfCatId;
+                    RecentlyDroppedUntilUtc = DateTime.UtcNow.AddMilliseconds(260);
+                    RecentlyDroppedScreenPt = new Point(e.X, e.Y);
+                    qfBtn.FlashDropSuccessAt(qfBtn.PointToClient(RecentlyDroppedScreenPt));
                     if (e.Data.GetDataPresent(DataFormats.FileDrop))
                     {
                         var qfDropPaths = e.Data.GetData(DataFormats.FileDrop) as string[];
@@ -4429,6 +4713,7 @@ ${progInitLines}
                     }
                 };
                 QuickFilterFlowPanel.Controls.Add(qfBtn);
+                QuickFilterCategoryButtons.Add(qfBtn);
             }
             QuickFilterFlowPanel.ResumeLayout();
         }
