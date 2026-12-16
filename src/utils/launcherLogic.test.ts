@@ -593,6 +593,13 @@ test('Windows .EXE generator and ZIP archive builder produce valid outputs', () 
   assert.ok(cs.includes('DropSpringVel'));
   assert.ok(cs.includes('DropRippleProgress'));
   assert.ok(cs.includes('RecentlyDroppedScreenPt'));
+  assert.ok(cs.includes('UseExternalAnimClock'));
+  assert.ok(cs.includes('StepDropAnim'));
+  assert.ok(cs.includes('DragAnimTimer'));
+  assert.ok(cs.includes('StepAllDragAnimations'));
+  assert.ok(cs.includes('PumpDragVisualsNow'));
+  assert.ok(cs.includes('PendingSidebarDropFlash'));
+  assert.ok(cs.includes('PendingQuickDropFlash'));
   assert.ok(cs.includes('DropAnimTimer'));
   assert.ok(cs.includes('DropScaleAnim'));
   assert.ok(cs.includes('BroadcastPcDragFeedback'));

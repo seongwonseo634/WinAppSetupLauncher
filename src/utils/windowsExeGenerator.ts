@@ -797,6 +797,7 @@ ${emojiInitLines}
         public bool IsDropReady;
         public bool IsDropSuccess;
         public bool IsSelected;
+        public bool UseExternalAnimClock;
         public DialogResult DialogResult { get; set; }
 
         private bool IsHovered;
@@ -809,6 +810,14 @@ ${emojiInitLines}
         private Point DropRippleOrigin = Point.Empty;
         private int DropSuccessTicks = 0;
         private System.Windows.Forms.Timer DropAnimTimer;
+
+        public bool HasActiveDropAnim
+        {
+            get
+            {
+                return IsDropTarget || IsDropReady || IsDropSuccess || DropScaleAnim > 0.01f || DropRippleProgress > 0f || Math.Abs(DropSpringPos) > 0.008f || Math.Abs(DropSpringVel) > 0.008f;
+            }
+        }
 
         public EmbossedButton()
         {
@@ -825,10 +834,11 @@ ${emojiInitLines}
 
         private void EnsureDropAnimTimer()
         {
+            if (UseExternalAnimClock) return;
             if (DropAnimTimer == null)
             {
                 DropAnimTimer = new System.Windows.Forms.Timer();
-                DropAnimTimer.Interval = 20;
+                DropAnimTimer.Interval = 24;
                 DropAnimTimer.Tick += OnDropAnimTick;
             }
             if (!DropAnimTimer.Enabled)
@@ -839,10 +849,18 @@ ${emojiInitLines}
 
         private void OnDropAnimTick(object sender, EventArgs e)
         {
+            if (!StepDropAnim(true))
+            {
+                if (DropAnimTimer != null) DropAnimTimer.Stop();
+            }
+        }
+
+        public bool StepDropAnim(bool invalidateNow)
+        {
             if (IsDisposed)
             {
                 if (DropAnimTimer != null) DropAnimTimer.Stop();
-                return;
+                return false;
             }
             if (DropSuccessTicks > 0)
             {
@@ -852,8 +870,8 @@ ${emojiInitLines}
                     IsDropSuccess = false;
                 }
             }
-            float targetScale = (IsDropTarget || IsDropSuccess) ? 1.0f : (IsDropReady ? 0.35f : 0f);
-            DropScaleAnim += (targetScale - DropScaleAnim) * 0.24f;
+            float targetScale = (IsDropTarget || IsDropSuccess) ? 1.0f : (IsDropReady ? 0.55f : 0f);
+            DropScaleAnim += (targetScale - DropScaleAnim) * 0.25f;
             if (Math.Abs(targetScale - DropScaleAnim) < 0.015f)
             {
                 DropScaleAnim = targetScale;
@@ -871,32 +889,40 @@ ${emojiInitLines}
             }
             if (DropRippleProgress > 0f)
             {
-                DropRippleProgress += 0.044f;
+                DropRippleProgress += 0.046f;
                 if (DropRippleProgress >= 1.0f)
                 {
                     DropRippleProgress = 0f;
                 }
             }
-            DropPulsePhase += 0.24f;
+            DropPulsePhase += 0.26f;
             if (DropPulsePhase > 6.283185f) DropPulsePhase -= 6.283185f;
-            Invalidate();
+            if (invalidateNow)
+            {
+                Invalidate();
+            }
 
-            if (!IsDropTarget && !IsDropReady && !IsDropSuccess && DropScaleAnim <= 0.01f && DropRippleProgress <= 0f && DropSpringPos == 0f && DropSpringVel == 0f)
+            if (!HasActiveDropAnim)
             {
                 DropScaleAnim = 0f;
-                if (DropAnimTimer != null) DropAnimTimer.Stop();
+                return false;
             }
+            return true;
         }
 
         public void SetDropVisual(bool ready, bool active)
         {
+            bool changed = (IsDropReady != ready || IsDropTarget != active);
             IsDropReady = ready;
             IsDropTarget = active;
             if (ready || active || IsDropSuccess || DropScaleAnim > 0.01f || DropRippleProgress > 0f)
             {
                 EnsureDropAnimTimer();
             }
-            Invalidate();
+            if (changed)
+            {
+                Invalidate();
+            }
         }
 
         public void FlashDropSuccess()
@@ -909,12 +935,12 @@ ${emojiInitLines}
             IsDropReady = false;
             IsDropTarget = false;
             IsDropSuccess = true;
-            DropSuccessTicks = 28;
+            DropSuccessTicks = 30;
             DropScaleAnim = 0.25f;
-            DropSpringPos = -0.68f;
-            DropSpringVel = 0.44f;
+            DropSpringPos = -0.78f;
+            DropSpringVel = 0.50f;
             DropRippleProgress = 0.02f;
-            DropRippleOrigin = clientOrigin;
+            DropRippleOrigin = (!clientOrigin.IsEmpty && ClientRectangle.Contains(clientOrigin)) ? clientOrigin : Point.Empty;
             EnsureDropAnimTimer();
             Invalidate();
         }
@@ -1026,10 +1052,10 @@ ${emojiInitLines}
             pevent.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             int yOffset = (IsPressed && Enabled) ? 2 : ((IsHovered && Enabled) ? 0 : 1);
             double pulseWave = 0.5 + 0.5 * Math.Sin(DropPulsePhase);
-            double springExpand = DropSpringPos * 3.2;
-            int scaleExpand = (int)Math.Round(DropScaleAnim * (2.0 + (IsDropTarget ? 1.1 * pulseWave : 0.25)) + springExpand);
-            int baseInset = AllowDrop ? 3 : 2;
-            int insetX = Math.Max(0, Math.Min(baseInset + 2, baseInset - scaleExpand));
+            double springExpand = DropSpringPos * 3.8;
+            int scaleExpand = (int)Math.Round(DropScaleAnim * (2.6 + (IsDropTarget ? 1.2 * pulseWave : 0.35)) + springExpand);
+            int baseInset = AllowDrop ? 4 : 2;
+            int insetX = Math.Max(0, Math.Min(baseInset + 3, baseInset - scaleExpand));
             int insetY = Math.Max(0, Math.Min(baseInset + 2, baseInset - scaleExpand));
             Rectangle rect = new Rectangle(
                 insetX,
@@ -1161,19 +1187,20 @@ ${emojiInitLines}
 
             if (IsDropSuccess)
             {
-                topCol = Palette.TintEmerald;
-                botCol = Palette.EmeraldTop;
+                topCol = Palette.EmeraldTop;
+                botCol = Palette.EmeraldBottom;
                 borderCol = Palette.AccentEmerald;
                 fgCol = Color.White;
             }
-            else if (IsDropTarget && Variant != 5)
+            else if (IsDropTarget)
             {
-                topCol = Palette.TintSky;
-                botCol = GdiHelper.AdjustColor(Palette.TintSky, -10);
+                bool dndTargetDark = (Palette.Canvas.R < 100);
+                topCol = dndTargetDark ? GdiHelper.AdjustColor(Palette.TintSky, 24) : Palette.TintSky;
+                botCol = dndTargetDark ? Palette.TintSky : GdiHelper.AdjustColor(Palette.TintSky, -14);
                 borderCol = Palette.AccentBlue;
                 fgCol = Palette.AccentBlue;
             }
-            else if (IsDropReady && Variant != 5 && Variant != 1)
+            else if (IsDropReady)
             {
                 borderCol = Palette.AccentBlue;
             }
@@ -1256,23 +1283,28 @@ ${emojiInitLines}
                     }
                 }
 
-                if (IsDropTarget || IsDropSuccess || DropScaleAnim > 0.35f)
+                if (IsDropTarget || IsDropSuccess)
                 {
-                    int pulseAlpha = IsDropSuccess ? 225 : (int)(110 + 135 * pulseWave);
+                    int pulseAlpha = IsDropSuccess ? 235 : (int)(135 + 115 * pulseWave);
                     Color pulseCol = IsDropSuccess ? Palette.AccentEmerald : Palette.AccentBlue;
-                    using (var glowBrush = new SolidBrush(Color.FromArgb((int)(pulseAlpha * 0.20f), pulseCol)))
+                    using (var glowBrush = new SolidBrush(Color.FromArgb((int)(pulseAlpha * 0.26f), pulseCol)))
                     {
                         pevent.Graphics.FillPath(glowBrush, path);
                     }
-                    using (var glowPen = new Pen(Color.FromArgb(pulseAlpha, pulseCol), 2.4f))
+                    using (var glowPen = new Pen(Color.FromArgb(pulseAlpha, pulseCol), 2.5f))
                     {
                         pevent.Graphics.DrawPath(glowPen, path);
                     }
                 }
                 else if (IsDropReady)
                 {
-                    int readyAlpha = (int)(85 + 115 * pulseWave);
-                    using (var readyPen = new Pen(Color.FromArgb(readyAlpha, Palette.AccentBlue), 1.5f))
+                    int readyFillAlpha = (int)(18 + 46 * pulseWave);
+                    int readyBorderAlpha = (int)(85 + 165 * pulseWave);
+                    using (var readyFillBrush = new SolidBrush(Color.FromArgb(readyFillAlpha, Palette.AccentBlue)))
+                    {
+                        pevent.Graphics.FillPath(readyFillBrush, path);
+                    }
+                    using (var readyPen = new Pen(Color.FromArgb(readyBorderAlpha, Palette.AccentBlue), 2.0f))
                     {
                         readyPen.DashStyle = DashStyle.Dash;
                         pevent.Graphics.DrawPath(readyPen, path);
@@ -1300,21 +1332,21 @@ ${emojiInitLines}
                 }
             }
 
-            if (DropRippleProgress > 0f && DropRippleProgress < 0.78f)
+            if (DropRippleProgress > 0f && DropRippleProgress < 0.82f)
             {
-                float outerNorm = DropRippleProgress / 0.78f;
-                int outerGrow = (int)Math.Round(outerNorm * 3.0f);
-                int outerAlpha = Math.Max(0, Math.Min(255, (int)(185 * (1f - outerNorm))));
+                float outerNorm = DropRippleProgress / 0.82f;
+                int outerGrow = Math.Max(1, (int)Math.Round(outerNorm * 3.6f));
+                int outerAlpha = Math.Max(0, Math.Min(255, (int)(205 * (1f - outerNorm))));
                 Rectangle outerRipRect = new Rectangle(
                     Math.Max(0, rect.X - outerGrow),
                     Math.Max(0, rect.Y - outerGrow),
-                    Math.Min(ClientRectangle.Width - 1, rect.Width + outerGrow * 2),
-                    Math.Min(ClientRectangle.Height - 1, rect.Height + outerGrow * 2)
+                    Math.Min(ClientRectangle.Width - 1 - Math.Max(0, rect.X - outerGrow), rect.Width + outerGrow * 2),
+                    Math.Min(ClientRectangle.Height - 1 - Math.Max(0, rect.Y - outerGrow), rect.Height + outerGrow * 2)
                 );
                 if (outerAlpha > 4 && outerRipRect.Width > 8 && outerRipRect.Height > 8)
                 {
                     using (var outerRipPath = GdiHelper.RoundedRect(outerRipRect, Radius + outerGrow))
-                    using (var outerRipPen = new Pen(Color.FromArgb(outerAlpha, Palette.AccentEmerald), 1.8f))
+                    using (var outerRipPen = new Pen(Color.FromArgb(outerAlpha, Palette.AccentEmerald), 2.0f))
                     {
                         pevent.Graphics.DrawPath(outerRipPen, outerRipPath);
                     }
@@ -1324,15 +1356,15 @@ ${emojiInitLines}
             if (AlignLeftText)
             {
                 int badgeReserve = string.IsNullOrEmpty(BadgeText) ? 10 : 38;
-                int textStartX = 12;
+                int textStartX = rect.X + 10;
                 if (!string.IsNullOrEmpty(IconEmoji))
                 {
-                    int emSz = Math.Max(12, Math.Min(IconSize, rect.Height - 10));
-                    Rectangle btnEmRect = new Rectangle(11, yOffset + (rect.Height - emSz) / 2, emSz, emSz);
+                    int emSz = Math.Max(12, Math.Min(IconSize, rect.Height - 8));
+                    Rectangle btnEmRect = new Rectangle(rect.X + 9, rect.Y + (rect.Height - emSz) / 2, emSz, emSz);
                     ColorEmojiStore.DrawEmoji(pevent.Graphics, IconEmoji, btnEmRect, Font, fgCol);
-                    textStartX = 11 + emSz + 7;
+                    textStartX = rect.X + 9 + emSz + 7;
                 }
-                Rectangle textRect = new Rectangle(textStartX, yOffset, Math.Max(10, rect.Width - textStartX - badgeReserve), rect.Height);
+                Rectangle textRect = new Rectangle(textStartX, rect.Y, Math.Max(10, rect.Right - textStartX - badgeReserve), rect.Height);
                 TextRenderer.DrawText(
                     pevent.Graphics,
                     Text,
@@ -1344,8 +1376,8 @@ ${emojiInitLines}
 
                 if (!string.IsNullOrEmpty(BadgeText))
                 {
-                    Rectangle badgeRect = new Rectangle(rect.Right - 38, yOffset, 28, rect.Height);
-                    Color badgeCol = Variant == 1 ? Color.FromArgb(224, 242, 254) : ((IsHovered && Enabled) ? Palette.AccentBlue : Palette.FgSecondary);
+                    Rectangle badgeRect = new Rectangle(rect.Right - 36, rect.Y, 28, rect.Height);
+                    Color badgeCol = (Variant == 1 || IsDropSuccess) ? Color.FromArgb(224, 242, 254) : ((IsHovered && Enabled) ? Palette.AccentBlue : Palette.FgSecondary);
                     TextRenderer.DrawText(
                         pevent.Graphics,
                         BadgeText,
@@ -1360,10 +1392,10 @@ ${emojiInitLines}
             {
                 if (!string.IsNullOrEmpty(IconEmoji))
                 {
-                    int centerEmSz = Math.Max(12, Math.Min(IconSize, rect.Height - 10));
+                    int centerEmSz = Math.Max(12, Math.Min(IconSize, rect.Height - 8));
                     if (string.IsNullOrEmpty(Text))
                     {
-                        Rectangle iconOnlyRect = new Rectangle(rect.X + (rect.Width - centerEmSz) / 2, yOffset + (rect.Height - centerEmSz) / 2, centerEmSz, centerEmSz);
+                        Rectangle iconOnlyRect = new Rectangle(rect.X + (rect.Width - centerEmSz) / 2, rect.Y + (rect.Height - centerEmSz) / 2, centerEmSz, centerEmSz);
                         ColorEmojiStore.DrawEmoji(pevent.Graphics, IconEmoji, iconOnlyRect, Font, fgCol);
                     }
                     else
@@ -1378,9 +1410,9 @@ ${emojiInitLines}
                         int gapPx = 2;
                         int totalContentW = Math.Min(rect.Width - 8, centerEmSz + gapPx + measuredSz.Width);
                         int startX = rect.X + Math.Max(4, (rect.Width - totalContentW) / 2);
-                        Rectangle centerEmRect = new Rectangle(startX, yOffset + (rect.Height - centerEmSz) / 2, centerEmSz, centerEmSz);
+                        Rectangle centerEmRect = new Rectangle(startX, rect.Y + (rect.Height - centerEmSz) / 2, centerEmSz, centerEmSz);
                         ColorEmojiStore.DrawEmoji(pevent.Graphics, IconEmoji, centerEmRect, Font, fgCol);
-                        Rectangle iconTextRect = new Rectangle(startX + centerEmSz + gapPx, yOffset, Math.Max(10, rect.Right - (startX + centerEmSz + gapPx) - 2), rect.Height);
+                        Rectangle iconTextRect = new Rectangle(startX + centerEmSz + gapPx, rect.Y, Math.Max(10, rect.Right - (startX + centerEmSz + gapPx) - 2), rect.Height);
                         TextRenderer.DrawText(
                             pevent.Graphics,
                             Text,
@@ -2539,6 +2571,14 @@ ${emojiInitLines}
         private string RecentlyDroppedCategoryId = "";
         private DateTime RecentlyDroppedUntilUtc = DateTime.MinValue;
         private Point RecentlyDroppedScreenPt = Point.Empty;
+        private bool RecentlyDroppedFromQuick = false;
+        private bool PendingSidebarDropFlash = false;
+        private bool PendingQuickDropFlash = false;
+        private System.Windows.Forms.Timer DragAnimTimer;
+        private bool IsDragBroadcastActive = false;
+        private bool IsInInternalDoDragDrop = false;
+        private int ExternalDragIdleTicks = 0;
+        private int LastDragPumpTick = 0;
 
         private Panel ContentAreaPanel;
         private EmbossedPanel FilterBarPanel;
@@ -2620,7 +2660,21 @@ ${emojiInitLines}
             UiToolTip.InitialDelay = 250;
             UiToolTip.ReshowDelay = 120;
             UiToolTip.ShowAlways = true;
-            this.FormClosed += (s, e) => { try { UiToolTip.Dispose(); } catch { } };
+            DragAnimTimer = new System.Windows.Forms.Timer { Interval = 24 };
+            DragAnimTimer.Tick += (s, e) => StepAllDragAnimations(false);
+            this.FormClosed += (s, e) =>
+            {
+                try { UiToolTip.Dispose(); } catch { }
+                try
+                {
+                    if (DragAnimTimer != null)
+                    {
+                        DragAnimTimer.Stop();
+                        DragAnimTimer.Dispose();
+                    }
+                }
+                catch { }
+            };
             Font = new Font("Malgun Gothic", 9.5f);
             DoubleBuffered = true;
 
@@ -3022,7 +3076,7 @@ ${progInitLines}
             HeaderPanel.Controls.AddRange(new Control[] { TitleLabel, NavLauncherBtn, NavHelpBtn, ExportJsonBtn, ImportJsonBtn, HeaderInstallBtn });
 
             // Toolbar Zone
-            ToolbarPanel = new Panel { Dock = DockStyle.Top, Height = 94 };
+            ToolbarPanel = new Panel { Dock = DockStyle.Top, Height = 96 };
             ToolbarPanel.Paint += (s, e) =>
             {
                 if (Palette == null || ToolbarPanel.ClientRectangle.Width < 10) return;
@@ -3030,7 +3084,7 @@ ${progInitLines}
                 {
                     using (var qfDivPen = new Pen(Palette.BorderSoft, 1f))
                     {
-                        e.Graphics.DrawLine(qfDivPen, 16, 52, Math.Max(20, ToolbarPanel.ClientRectangle.Width - 16), 52);
+                        e.Graphics.DrawLine(qfDivPen, 16, 51, Math.Max(20, ToolbarPanel.ClientRectangle.Width - 16), 51);
                     }
                 }
                 using (var botLine = new Pen(Palette.BorderSoft, 1f))
@@ -3119,9 +3173,9 @@ ${progInitLines}
             QuickFilterFlowPanel = new FlowLayoutPanel
             {
                 Left = 102,
-                Top = 59,
+                Top = 55,
                 Width = 1176,
-                Height = 31,
+                Height = 36,
                 WrapContents = false,
                 AutoScroll = false,
                 Padding = new Padding(0),
@@ -3373,6 +3427,7 @@ ${progInitLines}
             PcResultsList.Columns.Add("Item", 240);
             PcResultsList.Columns.Add("Type", 78);
             PcResultsList.Columns.Add("Path", 480);
+            PcResultsList.GiveFeedback += (s, e) => PumpDragVisualsNow();
             PcResultsList.ItemDrag += (s, e) =>
             {
                 var dragLvItem = e.Item as ListViewItem;
@@ -3380,6 +3435,7 @@ ${progInitLines}
                 var dragPcEntry = dragLvItem.Tag as PcFoundEntry;
                 if (dragPcEntry == null) return;
                 string pcDragPayload = "PC_IMPORT|" + dragPcEntry.Kind + "|" + dragPcEntry.FullPath;
+                IsInInternalDoDragDrop = true;
                 BroadcastPcDragFeedback(true);
                 try
                 {
@@ -3387,6 +3443,7 @@ ${progInitLines}
                 }
                 finally
                 {
+                    IsInInternalDoDragDrop = false;
                     BroadcastPcDragFeedback(false);
                 }
             };
@@ -3398,7 +3455,17 @@ ${progInitLines}
                 CategoryDef targetDblCat = Categories.FirstOrDefault(c => c.Id == ActiveCategoryId) ?? Categories.OrderBy(c => c.Order).FirstOrDefault();
                 if (targetDblCat != null)
                 {
-                    ImportPcPathIntoCategory(dblEntry.FullPath, targetDblCat);
+                    RecentlyDroppedCategoryId = targetDblCat.Id;
+                    RecentlyDroppedScreenPt = Point.Empty;
+                    RecentlyDroppedFromQuick = false;
+                    RecentlyDroppedUntilUtc = DateTime.UtcNow.AddSeconds(4);
+                    PendingSidebarDropFlash = true;
+                    PendingQuickDropFlash = true;
+                    if (!ImportPcPathIntoCategory(dblEntry.FullPath, targetDblCat))
+                    {
+                        PendingSidebarDropFlash = false;
+                        PendingQuickDropFlash = false;
+                    }
                 }
             };
             PcResultsPanel.Controls.Add(PcResultsList);
@@ -3551,6 +3618,7 @@ ${progInitLines}
                     DragSourceProgId = null;
                 }
             };
+            ProgramGrid.GiveFeedback += (s, e) => PumpDragVisualsNow();
             ProgramGrid.MouseMove += (s, e) =>
             {
                 if (!string.IsNullOrEmpty(DragSourceProgId) && (Control.MouseButtons & MouseButtons.Left) == MouseButtons.Left)
@@ -3560,10 +3628,20 @@ ${progInitLines}
                     {
                         string payloadId = DragSourceProgId;
                         DragSourceProgId = null;
-                        ProgramGrid.DoDragDrop(payloadId, DragDropEffects.Move);
-                        DragTargetRowIndex = -1;
-                        DragInsertAfter = false;
-                        ProgramGrid.Invalidate();
+                        IsInInternalDoDragDrop = true;
+                        BroadcastPcDragFeedback(true);
+                        try
+                        {
+                            ProgramGrid.DoDragDrop(payloadId, DragDropEffects.Move);
+                        }
+                        finally
+                        {
+                            IsInInternalDoDragDrop = false;
+                            BroadcastPcDragFeedback(false);
+                            DragTargetRowIndex = -1;
+                            DragInsertAfter = false;
+                            ProgramGrid.Invalidate();
+                        }
                     }
                     return;
                 }
@@ -4395,10 +4473,87 @@ ${progInitLines}
             FooterInstallBtn.Invalidate();
         }
 
+        private void EnsureDragAnimTimerRunning()
+        {
+            if (DragAnimTimer != null && !DragAnimTimer.Enabled)
+            {
+                DragAnimTimer.Start();
+            }
+        }
+
+        private void PumpDragVisualsNow()
+        {
+            int nowTick = Environment.TickCount;
+            if (unchecked(nowTick - LastDragPumpTick) >= 24)
+            {
+                LastDragPumpTick = nowTick;
+                StepAllDragAnimations(true);
+            }
+        }
+
+        private void StepAllDragAnimations(bool forceUpdate)
+        {
+            if (IsDisposed) return;
+            bool anyActive = false;
+
+            if (IsDragBroadcastActive && !IsInInternalDoDragDrop)
+            {
+                if ((Control.MouseButtons & MouseButtons.Left) == 0)
+                {
+                    ExternalDragIdleTicks++;
+                    if (ExternalDragIdleTicks >= 5)
+                    {
+                        ExternalDragIdleTicks = 0;
+                        BroadcastPcDragFeedback(false);
+                    }
+                }
+                else
+                {
+                    ExternalDragIdleTicks = 0;
+                }
+            }
+
+            for (int sbIdx = 0; sbIdx < CategoryButtons.Count; sbIdx++)
+            {
+                EmbossedButton sbBtn = CategoryButtons[sbIdx];
+                if (sbBtn != null && !sbBtn.IsDisposed && sbBtn.AllowDrop)
+                {
+                    if (sbBtn.StepDropAnim(true))
+                    {
+                        anyActive = true;
+                        if (forceUpdate && sbBtn.IsHandleCreated) sbBtn.Update();
+                    }
+                }
+            }
+            for (int qfStepIdx = 0; qfStepIdx < QuickFilterCategoryButtons.Count; qfStepIdx++)
+            {
+                EmbossedButton qfStepBtn = QuickFilterCategoryButtons[qfStepIdx];
+                if (qfStepBtn != null && !qfStepBtn.IsDisposed && qfStepBtn.AllowDrop)
+                {
+                    if (qfStepBtn.StepDropAnim(true))
+                    {
+                        anyActive = true;
+                        if (forceUpdate && qfStepBtn.IsHandleCreated) qfStepBtn.Update();
+                    }
+                }
+            }
+
+            if (!anyActive && !IsDragBroadcastActive && DragAnimTimer != null && DragAnimTimer.Enabled)
+            {
+                DragAnimTimer.Stop();
+            }
+        }
+
         private void RefreshCategories()
         {
-            SidebarScrollPanel.Controls.Clear();
+            SidebarScrollPanel.SuspendLayout();
             CategoryButtons.Clear();
+            while (SidebarScrollPanel.Controls.Count > 0)
+            {
+                Control oldSbCtrl = SidebarScrollPanel.Controls[0];
+                SidebarScrollPanel.Controls.RemoveAt(0);
+                oldSbCtrl.Dispose();
+            }
 
             int y = 2;
             int w = Math.Max(180, SidebarScrollPanel.ClientSize.Width - 6);
@@ -4429,6 +4584,8 @@ ${progInitLines}
             CategoryButtons.Add(allBtn);
             y += 46;
 
+            EmbossedButton pendingDropSbBtn = null;
+
             foreach (var cat in Categories.OrderBy(x => x.Order))
             {
                 CategoryDef catItemRef = cat;
@@ -4439,13 +4596,14 @@ ${progInitLines}
                 int catMainW = Math.Max(136, w - 42);
                 var btn = new EmbossedButton
                 {
-                    Left = 2,
-                    Top = y,
-                    Width = catMainW,
-                    Height = 38,
+                    Left = 0,
+                    Top = y - 1,
+                    Width = catMainW + 4,
+                    Height = 40,
                     Radius = 9,
                     Palette = Palette,
                     AlignLeftText = true,
+                    UseExternalAnimClock = true,
                     BadgeText = cnt.ToString(),
                     IconEmoji = catEmBtn,
                     IconSize = 16,
@@ -4460,16 +4618,18 @@ ${progInitLines}
                     RefreshGrid();
                 };
                 btn.AllowDrop = true;
-                if (!string.IsNullOrEmpty(RecentlyDroppedCategoryId) && RecentlyDroppedCategoryId == catId && DateTime.UtcNow < RecentlyDroppedUntilUtc)
+                if (PendingSidebarDropFlash && !string.IsNullOrEmpty(RecentlyDroppedCategoryId) && RecentlyDroppedCategoryId == catId && DateTime.UtcNow < RecentlyDroppedUntilUtc)
                 {
-                    btn.FlashDropSuccessAt(btn.IsHandleCreated && !RecentlyDroppedScreenPt.IsEmpty ? btn.PointToClient(RecentlyDroppedScreenPt) : Point.Empty);
+                    pendingDropSbBtn = btn;
                 }
                 btn.DragEnter += (s, e) =>
                 {
                     if (e.Data.GetDataPresent(DataFormats.FileDrop))
                     {
                         e.Effect = DragDropEffects.Copy;
+                        if (!IsDragBroadcastActive) BroadcastPcDragFeedback(true);
                         btn.SetDropVisual(true, true);
+                        EnsureDragAnimTimerRunning();
                     }
                     else if (e.Data.GetDataPresent(typeof(string)))
                     {
@@ -4477,44 +4637,82 @@ ${progInitLines}
                         e.Effect = (!string.IsNullOrEmpty(entStr) && entStr.StartsWith("PC_IMPORT|", StringComparison.Ordinal))
                             ? DragDropEffects.Copy
                             : DragDropEffects.Move;
+                        if (!IsDragBroadcastActive) BroadcastPcDragFeedback(true);
                         btn.SetDropVisual(true, true);
+                        EnsureDragAnimTimerRunning();
                     }
                     else
                     {
                         e.Effect = DragDropEffects.None;
                     }
                 };
+                btn.DragOver += (s, e) =>
+                {
+                    if (e.Data.GetDataPresent(DataFormats.FileDrop))
+                    {
+                        e.Effect = DragDropEffects.Copy;
+                    }
+                    else if (e.Data.GetDataPresent(typeof(string)))
+                    {
+                        string ovStr = e.Data.GetData(typeof(string)) as string;
+                        e.Effect = (!string.IsNullOrEmpty(ovStr) && ovStr.StartsWith("PC_IMPORT|", StringComparison.Ordinal))
+                            ? DragDropEffects.Copy
+                            : DragDropEffects.Move;
+                    }
+                    else
+                    {
+                        e.Effect = DragDropEffects.None;
+                    }
+                    PumpDragVisualsNow();
+                };
                 btn.DragLeave += (s, e) =>
                 {
-                    btn.SetDropVisual(btn.IsDropReady, false);
+                    btn.SetDropVisual(IsDragBroadcastActive || btn.IsDropReady, false);
                 };
                 btn.DragDrop += (s, e) =>
                 {
                     BroadcastPcDragFeedback(false);
                     RecentlyDroppedCategoryId = catId;
-                    RecentlyDroppedUntilUtc = DateTime.UtcNow.AddMilliseconds(260);
+                    RecentlyDroppedUntilUtc = DateTime.UtcNow.AddSeconds(4);
                     RecentlyDroppedScreenPt = new Point(e.X, e.Y);
-                    btn.FlashDropSuccessAt(btn.PointToClient(RecentlyDroppedScreenPt));
+                    RecentlyDroppedFromQuick = false;
+                    PendingSidebarDropFlash = true;
+                    PendingQuickDropFlash = true;
                     if (e.Data.GetDataPresent(DataFormats.FileDrop))
                     {
                         var dropPaths = e.Data.GetData(DataFormats.FileDrop) as string[];
+                        bool anyFileImported = false;
                         if (dropPaths != null)
                         {
                             for (int dpi = 0; dpi < dropPaths.Length; dpi++)
                             {
-                                ImportPcPathIntoCategory(dropPaths[dpi], catItemRef);
+                                if (ImportPcPathIntoCategory(dropPaths[dpi], catItemRef))
+                                {
+                                    anyFileImported = true;
+                                }
                             }
+                        }
+                        if (!anyFileImported)
+                        {
+                            PendingSidebarDropFlash = false;
+                            PendingQuickDropFlash = false;
                         }
                         return;
                     }
-                    if (!e.Data.GetDataPresent(typeof(string))) return;
+                    if (!e.Data.GetDataPresent(typeof(string)))
+                    {
+                        PendingSidebarDropFlash = false;
+                        PendingQuickDropFlash = false;
+                        return;
+                    }
                     string catDropSrcId = e.Data.GetData(typeof(string)) as string;
                     if (!string.IsNullOrEmpty(catDropSrcId) && catDropSrcId.StartsWith("PC_IMPORT|", StringComparison.Ordinal))
                     {
                         string[] pcParts = catDropSrcId.Split(new char[] { '|' }, 3);
-                        if (pcParts.Length == 3)
+                        if (pcParts.Length != 3 || !ImportPcPathIntoCategory(pcParts[2], catItemRef))
                         {
-                            ImportPcPathIntoCategory(pcParts[2], catItemRef);
+                            PendingSidebarDropFlash = false;
+                            PendingQuickDropFlash = false;
                         }
                         return;
                     }
@@ -4529,6 +4727,11 @@ ${progInitLines}
                                 ? string.Format("'{0}' 카테고리로 이동되었습니다.", catNameBtn)
                                 : string.Format("Moved to '{0}'.", catNameBtn);
                         }
+                    }
+                    else
+                    {
+                        PendingSidebarDropFlash = false;
+                        PendingQuickDropFlash = false;
                     }
                 };
                 var sbCatEditBtn = new EmbossedButton
@@ -4551,16 +4754,30 @@ ${progInitLines}
                 CategoryButtons.Add(sbCatEditBtn);
                 y += 44;
             }
+            SidebarScrollPanel.ResumeLayout();
+
+            if (pendingDropSbBtn != null)
+            {
+                PendingSidebarDropFlash = false;
+                Point sbDropOrigin = (!RecentlyDroppedFromQuick && SidebarScrollPanel.IsHandleCreated && !RecentlyDroppedScreenPt.IsEmpty)
+                    ? pendingDropSbBtn.PointToClient(RecentlyDroppedScreenPt)
+                    : Point.Empty;
+                pendingDropSbBtn.FlashDropSuccessAt(sbDropOrigin);
+                EnsureDragAnimTimerRunning();
+            }
+
             SidebarCountLabel.Text = Categories.Count.ToString();
             RefreshQuickFilterPills();
         }
 
         private void BroadcastPcDragFeedback(bool ready)
         {
+            IsDragBroadcastActive = ready;
+            ExternalDragIdleTicks = 0;
             for (int cbIdx = 0; cbIdx < CategoryButtons.Count; cbIdx++)
             {
                 EmbossedButton cbBtn = CategoryButtons[cbIdx];
-                if (cbBtn != null && cbBtn.AllowDrop)
+                if (cbBtn != null && !cbBtn.IsDisposed && cbBtn.AllowDrop)
                 {
                     cbBtn.SetDropVisual(ready, false);
                 }
@@ -4568,10 +4785,14 @@ ${progInitLines}
             for (int qfIdx = 0; qfIdx < QuickFilterCategoryButtons.Count; qfIdx++)
             {
                 EmbossedButton qfTargetBtn = QuickFilterCategoryButtons[qfIdx];
-                if (qfTargetBtn != null && qfTargetBtn.AllowDrop)
+                if (qfTargetBtn != null && !qfTargetBtn.IsDisposed && qfTargetBtn.AllowDrop)
                 {
                     qfTargetBtn.SetDropVisual(ready, false);
                 }
+            }
+            if (ready)
+            {
+                EnsureDragAnimTimerRunning();
             }
         }
 
@@ -4592,9 +4813,9 @@ ${progInitLines}
             var qfAllBtn = new EmbossedButton
             {
                 Width = qfAllW,
-                Height = 28,
-                Margin = new Padding(0, 1, 6, 0),
-                Radius = 14,
+                Height = 32,
+                Margin = new Padding(0, 2, 6, 0),
+                Radius = 13,
                 Palette = Palette,
                 IconEmoji = "\\ud83d\\uddc2\\ufe0f",
                 IconSize = 13,
@@ -4610,6 +4831,8 @@ ${progInitLines}
             };
             QuickFilterFlowPanel.Controls.Add(qfAllBtn);
 
+            EmbossedButton pendingDropQfBtn = null;
+
             foreach (var qfCat in Categories.OrderBy(x => x.Order))
             {
                 string qfCatId = qfCat.Id;
@@ -4617,17 +4840,18 @@ ${progInitLines}
                 string qfEm = string.IsNullOrEmpty(qfCat.Emoji) ? "\\ud83d\\udcc1" : qfCat.Emoji;
                 string qfName = GetCatTitle(qfCat);
                 string qfPillText = string.Format("{0} ({1})", qfName, qfCnt);
-                int qfPillW = Math.Max(78, TextRenderer.MeasureText(qfPillText, BoldUiFont).Width + 36);
+                int qfPillW = Math.Max(82, TextRenderer.MeasureText(qfPillText, BoldUiFont).Width + 40);
                 bool qfSelected = (ActiveCategoryId == qfCatId);
                 CategoryDef qfCatRef = qfCat;
 
                 var qfBtn = new EmbossedButton
                 {
                     Width = qfPillW,
-                    Height = 28,
-                    Margin = new Padding(0, 1, 6, 0),
-                    Radius = 14,
+                    Height = 32,
+                    Margin = new Padding(0, 2, 6, 0),
+                    Radius = 13,
                     Palette = Palette,
+                    UseExternalAnimClock = true,
                     IconEmoji = qfEm,
                     IconSize = 13,
                     Text = qfPillText,
@@ -4641,16 +4865,18 @@ ${progInitLines}
                     RefreshGrid();
                 };
                 qfBtn.AllowDrop = true;
-                if (!string.IsNullOrEmpty(RecentlyDroppedCategoryId) && RecentlyDroppedCategoryId == qfCatId && DateTime.UtcNow < RecentlyDroppedUntilUtc)
+                if (PendingQuickDropFlash && !string.IsNullOrEmpty(RecentlyDroppedCategoryId) && RecentlyDroppedCategoryId == qfCatId && DateTime.UtcNow < RecentlyDroppedUntilUtc)
                 {
-                    qfBtn.FlashDropSuccessAt(qfBtn.IsHandleCreated && !RecentlyDroppedScreenPt.IsEmpty ? qfBtn.PointToClient(RecentlyDroppedScreenPt) : Point.Empty);
+                    pendingDropQfBtn = qfBtn;
                 }
                 qfBtn.DragEnter += (s, e) =>
                 {
                     if (e.Data.GetDataPresent(DataFormats.FileDrop))
                     {
                         e.Effect = DragDropEffects.Copy;
+                        if (!IsDragBroadcastActive) BroadcastPcDragFeedback(true);
                         qfBtn.SetDropVisual(true, true);
+                        EnsureDragAnimTimerRunning();
                     }
                     else if (e.Data.GetDataPresent(typeof(string)))
                     {
@@ -4658,44 +4884,82 @@ ${progInitLines}
                         e.Effect = (!string.IsNullOrEmpty(qfEntStr) && qfEntStr.StartsWith("PC_IMPORT|", StringComparison.Ordinal))
                             ? DragDropEffects.Copy
                             : DragDropEffects.Move;
+                        if (!IsDragBroadcastActive) BroadcastPcDragFeedback(true);
                         qfBtn.SetDropVisual(true, true);
+                        EnsureDragAnimTimerRunning();
                     }
                     else
                     {
                         e.Effect = DragDropEffects.None;
                     }
                 };
+                qfBtn.DragOver += (s, e) =>
+                {
+                    if (e.Data.GetDataPresent(DataFormats.FileDrop))
+                    {
+                        e.Effect = DragDropEffects.Copy;
+                    }
+                    else if (e.Data.GetDataPresent(typeof(string)))
+                    {
+                        string qfOvStr = e.Data.GetData(typeof(string)) as string;
+                        e.Effect = (!string.IsNullOrEmpty(qfOvStr) && qfOvStr.StartsWith("PC_IMPORT|", StringComparison.Ordinal))
+                            ? DragDropEffects.Copy
+                            : DragDropEffects.Move;
+                    }
+                    else
+                    {
+                        e.Effect = DragDropEffects.None;
+                    }
+                    PumpDragVisualsNow();
+                };
                 qfBtn.DragLeave += (s, e) =>
                 {
-                    qfBtn.SetDropVisual(qfBtn.IsDropReady, false);
+                    qfBtn.SetDropVisual(IsDragBroadcastActive || qfBtn.IsDropReady, false);
                 };
                 qfBtn.DragDrop += (s, e) =>
                 {
                     BroadcastPcDragFeedback(false);
                     RecentlyDroppedCategoryId = qfCatId;
-                    RecentlyDroppedUntilUtc = DateTime.UtcNow.AddMilliseconds(260);
+                    RecentlyDroppedUntilUtc = DateTime.UtcNow.AddSeconds(4);
                     RecentlyDroppedScreenPt = new Point(e.X, e.Y);
-                    qfBtn.FlashDropSuccessAt(qfBtn.PointToClient(RecentlyDroppedScreenPt));
+                    RecentlyDroppedFromQuick = true;
+                    PendingSidebarDropFlash = true;
+                    PendingQuickDropFlash = true;
                     if (e.Data.GetDataPresent(DataFormats.FileDrop))
                     {
                         var qfDropPaths = e.Data.GetData(DataFormats.FileDrop) as string[];
+                        bool qfAnyImported = false;
                         if (qfDropPaths != null)
                         {
                             for (int qpi = 0; qpi < qfDropPaths.Length; qpi++)
                             {
-                                ImportPcPathIntoCategory(qfDropPaths[qpi], qfCatRef);
+                                if (ImportPcPathIntoCategory(qfDropPaths[qpi], qfCatRef))
+                                {
+                                    qfAnyImported = true;
+                                }
                             }
+                        }
+                        if (!qfAnyImported)
+                        {
+                            PendingSidebarDropFlash = false;
+                            PendingQuickDropFlash = false;
                         }
                         return;
                     }
-                    if (!e.Data.GetDataPresent(typeof(string))) return;
+                    if (!e.Data.GetDataPresent(typeof(string)))
+                    {
+                        PendingSidebarDropFlash = false;
+                        PendingQuickDropFlash = false;
+                        return;
+                    }
                     string qfDropSrcId = e.Data.GetData(typeof(string)) as string;
                     if (!string.IsNullOrEmpty(qfDropSrcId) && qfDropSrcId.StartsWith("PC_IMPORT|", StringComparison.Ordinal))
                     {
                         string[] qfPcParts = qfDropSrcId.Split(new char[] { '|' }, 3);
-                        if (qfPcParts.Length == 3)
+                        if (qfPcParts.Length != 3 || !ImportPcPathIntoCategory(qfPcParts[2], qfCatRef))
                         {
-                            ImportPcPathIntoCategory(qfPcParts[2], qfCatRef);
+                            PendingSidebarDropFlash = false;
+                            PendingQuickDropFlash = false;
                         }
                         return;
                     }
@@ -4711,11 +4975,26 @@ ${progInitLines}
                                 : string.Format("Moved to '{0}'.", qfName);
                         }
                     }
+                    else
+                    {
+                        PendingSidebarDropFlash = false;
+                        PendingQuickDropFlash = false;
+                    }
                 };
                 QuickFilterFlowPanel.Controls.Add(qfBtn);
                 QuickFilterCategoryButtons.Add(qfBtn);
             }
             QuickFilterFlowPanel.ResumeLayout();
+
+            if (pendingDropQfBtn != null)
+            {
+                PendingQuickDropFlash = false;
+                Point qfDropOrigin = (RecentlyDroppedFromQuick && QuickFilterFlowPanel.IsHandleCreated && !RecentlyDroppedScreenPt.IsEmpty)
+                    ? pendingDropQfBtn.PointToClient(RecentlyDroppedScreenPt)
+                    : Point.Empty;
+                pendingDropQfBtn.FlashDropSuccessAt(qfDropOrigin);
+                EnsureDragAnimTimerRunning();
+            }
         }
 
         private void GetCol4ButtonRects(Rectangle cellBounds, out Rectangle runRect, out Rectangle editRect, out Rectangle delRect)
@@ -8379,13 +8658,13 @@ ${progInitLines}
             }
         }
 
-        private void ImportPcPathIntoCategory(string sourcePath, CategoryDef targetCat)
+        private bool ImportPcPathIntoCategory(string sourcePath, CategoryDef targetCat)
         {
-            if (string.IsNullOrWhiteSpace(sourcePath) || targetCat == null) return;
+            if (string.IsNullOrWhiteSpace(sourcePath) || targetCat == null) return false;
             string cleanSrc = sourcePath.Trim();
             bool isDir = Directory.Exists(cleanSrc);
             bool isFile = !isDir && File.Exists(cleanSrc);
-            if (!isDir && !isFile) return;
+            if (!isDir && !isFile) return false;
 
             if (PathBox != null) BaseInstallerDir = PathBox.Text;
             bool moveAndDeleteOriginal = (PcCopyCheck != null && PcCopyCheck.Checked);
@@ -8415,7 +8694,7 @@ ${progInitLines}
                         IsKorean ? "실행 파일 없음" : "No Installer Found",
                         IsKorean ? "선택한 폴더 안에서 설치 실행 파일(.exe/.msi/.bat)을 찾지 못했습니다." : "No executable installer was found inside the dropped folder."
                     );
-                    return;
+                    return false;
                 }
                 progTitle = dirLeaf;
                 resolvedExeFull = pickedExe;
@@ -8489,7 +8768,7 @@ ${progInitLines}
                         IsKorean ? "지원되지 않는 파일" : "Unsupported File",
                         IsKorean ? ".exe, .msi, .bat, .cmd 파일 또는 설치 폴더만 추가할 수 있습니다." : "Only .exe, .msi, .bat, .cmd files or installer folders can be dropped."
                     );
-                    return;
+                    return false;
                 }
                 string fileLeaf = Path.GetFileName(cleanSrc);
                 progTitle = Path.GetFileNameWithoutExtension(fileLeaf);
@@ -8617,6 +8896,7 @@ ${progInitLines}
                         : string.Format("Added '{0}' to '{1}'.", progTitle, GetCatTitle(targetCat));
                 }
             }
+            return true;
         }
 
         [STAThread]
