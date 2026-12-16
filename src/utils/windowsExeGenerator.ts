@@ -2586,6 +2586,11 @@ ${emojiInitLines}
                 m.Result = new IntPtr(-1);
                 return;
             }
+            if (m.Msg == 0x0021)
+            {
+                m.Result = new IntPtr(3);
+                return;
+            }
             base.WndProc(ref m);
         }
 
@@ -2596,7 +2601,6 @@ ${emojiInitLines}
             ShowInTaskbar = false;
             TopMost = true;
             Opacity = 0.86;
-            Enabled = false;
             DoubleBuffered = true;
             Size = new Size(320, 54);
         }
@@ -4759,6 +4763,10 @@ ${progInitLines}
             ActiveDragGhost.SetPreview(Palette, title, subtitle, badge, emoji, iconBmp);
             Point curPt = Control.MousePosition;
             ActiveDragGhost.Location = new Point(curPt.X + 14, curPt.Y + 16);
+            if (!ActiveDragGhost.Enabled)
+            {
+                ActiveDragGhost.Enabled = true;
+            }
             if (!ActiveDragGhost.Visible)
             {
                 ActiveDragGhost.Show(this);

@@ -626,7 +626,9 @@ test('Windows .EXE generator and ZIP archive builder produce valid outputs', () 
   assert.ok(cs.includes('DashStyle.Dash'));
   assert.ok(cs.includes('DragGhostForm'));
   assert.ok(cs.includes('0x0084'));
+  assert.ok(cs.includes('0x0021'));
   assert.ok(cs.includes('0x00000020'));
+  assert.ok(!/class DragGhostForm[\s\S]{0,1200}Enabled\s*=\s*false/.test(cs));
   assert.ok(cs.includes('ShowDragGhost'));
   assert.ok(cs.includes('MoveDragGhostToCursor'));
   assert.ok(cs.includes('HideDragGhost'));
