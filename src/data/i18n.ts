@@ -173,6 +173,7 @@ export const UI_COPY: Record<
     pcSearchFolderBtn: string;
     pcSearchScanningLabel: string;
     pcSearchClearBtn: string;
+    searchResetBtn: string;
     pcSearchResultsHint: string;
     pcSearchEmptyDropHint: string;
     pcSearchNoMatch: string;
@@ -443,7 +444,8 @@ export const UI_COPY: Record<
     pcSearchPlaceholder: '내 PC 다운로드/폴더 내 설치 파일·폴더 검색 (예: Chrome, Kakao, 7z)...',
     pcSearchFolderBtn: 'PC 폴더 검색',
     pcSearchScanningLabel: '검색 중...',
-    pcSearchClearBtn: '지우기',
+    pcSearchClearBtn: '초기화',
+    searchResetBtn: '초기화',
     pcSearchResultsHint: '항목을 상단 빠른 카테고리 또는 좌측 서브폴더로 드래그 앤 드롭하세요',
     pcSearchEmptyDropHint: 'PC 폴더를 선택하거나 탐색기에서 설치 폴더·실행 파일을 이곳 또는 카테고리에 드래그 앤 드롭하세요.',
     pcSearchNoMatch: '검색어와 일치하는 PC 설치 폴더나 실행 파일이 없습니다.',
@@ -713,7 +715,8 @@ export const UI_COPY: Record<
     pcSearchPlaceholder: 'Search downloaded installers or folders on this PC (e.g. Chrome, 7z)...',
     pcSearchFolderBtn: 'Search PC Folder',
     pcSearchScanningLabel: 'Scanning...',
-    pcSearchClearBtn: 'Clear',
+    pcSearchClearBtn: 'Reset',
+    searchResetBtn: 'Reset',
     pcSearchResultsHint: 'Drag items onto Quick Filter pills above or Subfolders on the left',
     pcSearchEmptyDropHint: 'Pick a PC folder (e.g. Downloads) or drop installer folders/files from Explorer here or onto any category.',
     pcSearchNoMatch: 'No matching PC installer folders or files found.',

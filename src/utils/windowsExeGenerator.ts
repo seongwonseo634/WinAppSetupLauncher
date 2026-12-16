@@ -2298,6 +2298,7 @@ ${emojiInitLines}
         private EmbossedPanel SearchWell;
         private TextBox SearchBox;
         private Label SearchPlaceholderLabel;
+        private EmbossedButton SearchClearBtn;
         private EmbossedButton SelectAllBtn;
         private EmbossedPanel SelectedBadgeWell;
         private Label SelectedCountLabel;
@@ -2990,7 +2991,24 @@ ${progInitLines}
             SearchWell.Controls.Add(SearchPlaceholderLabel);
             SearchPlaceholderLabel.BringToFront();
 
-            SilentCheck = new CheckBox { Left = 432, Top = 21, Width = 204, Height = 22, Checked = InitialUseSilentArgs, Cursor = Cursors.Hand, Font = new Font("Malgun Gothic", 8.8f, FontStyle.Bold) };
+            SearchClearBtn = new EmbossedButton
+            {
+                Top = 15,
+                Left = 402,
+                Width = 62,
+                Height = 34,
+                Radius = 8,
+                Font = SubUiFont
+            };
+            SearchClearBtn.Click += (s, e) =>
+            {
+                SearchBox.Text = "";
+                SearchQuery = "";
+                SearchPlaceholderLabel.Visible = !SearchBox.Focused;
+                RefreshGrid();
+            };
+
+            SilentCheck = new CheckBox { Left = 472, Top = 21, Width = 204, Height = 22, Checked = InitialUseSilentArgs, Cursor = Cursors.Hand, Font = new Font("Malgun Gothic", 8.8f, FontStyle.Bold) };
             SilentCheck.MouseEnter += (s, e) => SilentCheck.ForeColor = Palette.AccentBlue;
             SilentCheck.MouseLeave += (s, e) => SilentCheck.ForeColor = Palette.FgPrimary;
 
@@ -2999,7 +3017,7 @@ ${progInitLines}
                 Width = 158,
                 Height = 36,
                 Top = 14,
-                Left = 648,
+                Left = 684,
                 Radius = 9
             };
             SelectAllBtn.Click += (s, e) => ToggleSelectAllVisible();
@@ -3009,14 +3027,14 @@ ${progInitLines}
                 Width = 108,
                 Height = 34,
                 Top = 15,
-                Left = 816,
+                Left = 852,
                 IsWell = true,
                 Radius = 8
             };
             SelectedCountLabel = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Font = new Font("Malgun Gothic", 8.5f, FontStyle.Bold) };
             SelectedBadgeWell.Controls.Add(SelectedCountLabel);
 
-            FilterBarPanel.Controls.AddRange(new Control[] { SearchWell, SilentCheck, SelectAllBtn, SelectedBadgeWell });
+            FilterBarPanel.Controls.AddRange(new Control[] { SearchWell, SearchClearBtn, SilentCheck, SelectAllBtn, SelectedBadgeWell });
 
             var pcTopSpacer = new Panel { Dock = DockStyle.Top, Height = 8 };
 
@@ -3074,8 +3092,8 @@ ${progInitLines}
             PcSearchBtn = new EmbossedButton { Left = 604, Top = 9, Width = 86, Height = 32, Radius = 8, Variant = 1, Font = BoldUiFont };
             PcSearchBtn.Click += (s, e) => StartPcSearchAsync();
 
-            PcCopyCheck = new CheckBox { Left = 694, Top = 14, Width = 142, Height = 22, Checked = false, Cursor = Cursors.Hand, Font = SubUiFont };
-            PcClearBtn = new EmbossedButton { Left = 842, Top = 9, Width = 32, Height = 32, Radius = 8, Text = "×", Visible = false };
+            PcCopyCheck = new CheckBox { Left = 668, Top = 14, Width = 142, Height = 22, Checked = false, Cursor = Cursors.Hand, Font = SubUiFont };
+            PcClearBtn = new EmbossedButton { Left = 818, Top = 9, Width = 62, Height = 32, Radius = 8, Font = SubUiFont, Visible = true };
             PcClearBtn.Click += (s, e) => ClearPcSearchResults();
 
             PcSearchPanel.Controls.AddRange(new Control[] { PcSearchWell, PcScopeBtn, PcPickDirBtn, PcSearchBtn, PcCopyCheck, PcClearBtn });
@@ -3494,14 +3512,15 @@ ${progInitLines}
                     StatusLabel.Width = Math.Max(100, FooterInstallBtn.Left - StatusLabel.Left - 14);
                 }
             }
-            if (FilterBarPanel != null && SelectedBadgeWell != null && SelectAllBtn != null && SilentCheck != null && SearchWell != null)
+            if (FilterBarPanel != null && SelectedBadgeWell != null && SelectAllBtn != null && SilentCheck != null && SearchWell != null && SearchClearBtn != null)
             {
                 SelectedBadgeWell.Left = Math.Max(640, FilterBarPanel.ClientSize.Width - SelectedBadgeWell.Width - 14);
                 SelectAllBtn.Left = SelectedBadgeWell.Left - SelectAllBtn.Width - 10;
                 SilentCheck.Left = SelectAllBtn.Left - SilentCheck.Width - 8;
-                int searchMax = Math.Max(150, SilentCheck.Left - 28);
-                SearchWell.Width = Math.Min(380, searchMax);
-                SearchBox.Width = Math.Max(110, SearchWell.Width - 42);
+                int searchMax = Math.Max(140, SilentCheck.Left - SearchClearBtn.Width - 34);
+                SearchWell.Width = Math.Min(350, searchMax);
+                SearchClearBtn.Left = SearchWell.Left + SearchWell.Width + 6;
+                SearchBox.Width = Math.Max(100, SearchWell.Width - 42);
                 if (SearchPlaceholderLabel != null)
                 {
                     SearchPlaceholderLabel.Width = SearchBox.Width;
@@ -3510,18 +3529,15 @@ ${progInitLines}
             if (PcSearchPanel != null && PcSearchWell != null && PcScopeBtn != null && PcPickDirBtn != null && PcSearchBtn != null && PcCopyCheck != null && PcClearBtn != null)
             {
                 int pcRightEdge = PcSearchPanel.ClientSize.Width - 14;
-                if (PcClearBtn.Visible)
-                {
-                    PcClearBtn.Left = Math.Max(640, pcRightEdge - PcClearBtn.Width);
-                    pcRightEdge = PcClearBtn.Left - 6;
-                }
-                PcCopyCheck.Left = Math.Max(520, pcRightEdge - PcCopyCheck.Width);
+                PcClearBtn.Left = Math.Max(640, pcRightEdge - PcClearBtn.Width);
+                pcRightEdge = PcClearBtn.Left - 8;
+                PcCopyCheck.Left = Math.Max(500, pcRightEdge - PcCopyCheck.Width);
                 PcSearchBtn.Left = PcCopyCheck.Left - PcSearchBtn.Width - 8;
                 PcPickDirBtn.Left = PcSearchBtn.Left - PcPickDirBtn.Width - 6;
                 PcScopeBtn.Left = PcPickDirBtn.Left - PcScopeBtn.Width - 6;
-                int pcSearchW = Math.Max(150, PcScopeBtn.Left - PcSearchWell.Left - 8);
+                int pcSearchW = Math.Max(140, PcScopeBtn.Left - PcSearchWell.Left - 8);
                 PcSearchWell.Width = pcSearchW;
-                PcSearchBox.Width = Math.Max(100, pcSearchW - 42);
+                PcSearchBox.Width = Math.Max(90, pcSearchW - 42);
                 if (PcSearchPlaceholderLabel != null)
                 {
                     PcSearchPlaceholderLabel.Width = PcSearchBox.Width;
@@ -3978,6 +3994,10 @@ ${progInitLines}
             SearchPlaceholderLabel.Text = mainCue;
             SearchPlaceholderLabel.Visible = !SearchBox.Focused && string.IsNullOrEmpty(SearchBox.Text);
             ApplyCueBanner(SearchBox, mainCue);
+            if (SearchClearBtn != null)
+            {
+                SearchClearBtn.Text = IsKorean ? "초기화" : "Reset";
+            }
 
             if (PcSearchPanel != null)
             {
@@ -4001,6 +4021,7 @@ ${progInitLines}
                 UpdatePcScopeButtonLabel();
                 PcPickDirBtn.Text = IsKorean ? "폴더..." : "Folder...";
                 PcSearchBtn.Text = PcSearchBusy ? (IsKorean ? "검색 중..." : "Searching...") : (IsKorean ? "PC 검색" : "Search PC");
+                PcClearBtn.Text = IsKorean ? "초기화" : "Reset";
                 PcCopyCheck.BackColor = Palette.Surface;
                 PcCopyCheck.ForeColor = Palette.FgSecondary;
                 PcCopyCheck.Text = IsKorean ? "대상 폴더로 이동" : "Move to folder";
@@ -4050,7 +4071,7 @@ ${progInitLines}
             EmbossedButton[] allBtns = new EmbossedButton[]
             {
                 NavLauncherBtn, NavHelpBtn, ExportJsonBtn, ImportJsonBtn, HeaderInstallBtn, PresetDBtn, PresetPeBtn, PresetRelBtn,
-                BrowseBtn, ScanBtn, ScanProgBtn, AddCategoryBtn, AddProgramBtn, LangBtn, ThemeBtn, SelectAllBtn,
+                BrowseBtn, ScanBtn, ScanProgBtn, AddCategoryBtn, AddProgramBtn, LangBtn, ThemeBtn, SearchClearBtn, SelectAllBtn,
                 PcScopeBtn, PcPickDirBtn, PcSearchBtn, PcClearBtn, PcResultsCloseBtn, FooterTestRunBtn, FooterInstallBtn
             };
             foreach (var b in allBtns)
@@ -7750,11 +7771,23 @@ ${progInitLines}
         {
             PcSearchTicket++;
             PcSearchBusy = false;
+            PcLastSearchQuery = "";
+            if (PcSearchBox != null)
+            {
+                PcSearchBox.Text = "";
+                if (PcSearchPlaceholderLabel != null)
+                {
+                    PcSearchPlaceholderLabel.Visible = !PcSearchBox.Focused;
+                }
+            }
+            if (PcSearchBtn != null)
+            {
+                PcSearchBtn.Text = IsKorean ? "PC 검색" : "Search PC";
+            }
             PcFoundItems.Clear();
             if (PcResultsList != null) PcResultsList.Items.Clear();
             if (PcResultsPanel != null) PcResultsPanel.Visible = false;
             if (PcResultsSpacer != null) PcResultsSpacer.Visible = false;
-            if (PcClearBtn != null) PcClearBtn.Visible = false;
             LayoutResponsiveControls();
         }
 

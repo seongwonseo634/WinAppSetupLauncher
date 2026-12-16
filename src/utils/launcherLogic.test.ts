@@ -572,6 +572,7 @@ test('Windows .EXE generator and ZIP archive builder produce valid outputs', () 
   assert.ok(cs.includes('EM_SETCUEBANNER'));
   assert.ok(cs.includes('ApplyCueBanner'));
   assert.ok(cs.includes('PcSearchBox'));
+  assert.ok(cs.includes('SearchClearBtn'));
   assert.ok(cs.includes('PcResultsList'));
   assert.ok(cs.includes('StartPcSearchAsync'));
   assert.ok(cs.includes('UpdatePcResultsLocalization'));

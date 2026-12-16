@@ -20,7 +20,6 @@ import {
   Terminal,
   Trash2,
   Upload,
-  X,
 } from 'lucide-react';
 import { extractIconFromFile } from './utils/peIconExtractor';
 import { DEFAULT_LAUNCHER_CONFIG } from './data/defaultCatalog';
@@ -1597,19 +1596,29 @@ export default function App() {
               <section className="space-y-4 min-w-0">
                 {/* Filter & Batch Action Bar */}
                 <div className="emboss-panel zone-surface zone-accent-amber rounded-xl p-4 pt-4.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
-                  <div className="relative flex-1 max-w-md">
-                    <Search
-                      className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                      aria-hidden="true"
-                    />
-                    <input
-                      type="search"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder={t.searchPlaceholder}
-                      aria-label={t.searchPlaceholder}
-                      className="emboss-input w-full pl-9 pr-3 py-2 text-sm rounded-lg text-slate-900 dark:text-slate-50 focus:outline-none focus:ring-2 focus:ring-cyan-500"
-                    />
+                  <div className="flex-1 max-w-md flex items-center gap-2">
+                    <div className="relative flex-1">
+                      <Search
+                        className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="search"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder={t.searchPlaceholder}
+                        aria-label={t.searchPlaceholder}
+                        className="emboss-input w-full pl-9 pr-3 py-2 text-sm rounded-lg text-slate-900 dark:text-slate-50 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      data-testid="program-search-reset-btn"
+                      className="emboss-btn px-2.5 py-2 text-xs font-medium rounded-lg text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0"
+                    >
+                      {t.searchResetBtn}
+                    </button>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3">
@@ -1697,19 +1706,18 @@ export default function App() {
                         {pcScanning ? t.pcSearchScanningLabel : t.pcSearchFolderBtn}
                       </button>
 
-                      {(pcIndexedItems.length > 0 || pcSearchQuery) && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPcIndexedItems([]);
-                            setPcSearchQuery('');
-                          }}
-                          className="emboss-btn inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg text-slate-600 dark:text-slate-300"
-                        >
-                          <X className="w-3.5 h-3.5" aria-hidden="true" />
-                          {t.pcSearchClearBtn}
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPcIndexedItems([]);
+                          setPcSearchQuery('');
+                          setPcScanning(false);
+                        }}
+                        data-testid="pc-local-reset-btn"
+                        className="emboss-btn inline-flex items-center px-2.5 py-1.5 text-xs font-medium rounded-lg text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                      >
+                        {t.pcSearchClearBtn}
+                      </button>
                     </div>
                   </div>
 
