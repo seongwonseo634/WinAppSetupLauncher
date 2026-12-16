@@ -2322,6 +2322,7 @@ ${emojiInitLines}
         private string PcLastSearchQuery = "";
         private int PcSearchTicket = 0;
         private bool PcSearchBusy = false;
+        private readonly ToolTip UiToolTip = new ToolTip();
         private EmbossedPanel GridOuterPanel;
         private DataGridView ProgramGrid;
 
@@ -2367,6 +2368,11 @@ ${emojiInitLines}
             Size = new Size(1300, 820);
             MinimumSize = new Size(1120, 700);
             StartPosition = FormStartPosition.CenterScreen;
+            UiToolTip.AutoPopDelay = 9000;
+            UiToolTip.InitialDelay = 250;
+            UiToolTip.ReshowDelay = 120;
+            UiToolTip.ShowAlways = true;
+            this.FormClosed += (s, e) => { try { UiToolTip.Dispose(); } catch { } };
             Font = new Font("Malgun Gothic", 9.5f);
             DoubleBuffered = true;
 
