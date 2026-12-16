@@ -26,6 +26,7 @@ import {
   normalizeExeRelativePath,
   parseLauncherBackupJson,
   pickBestExecutableFromList,
+  reorderCategoryRelative,
   reorderProgramRelative,
   resolveCategoryEnglishName,
   scoreExecutableCandidate,
@@ -361,6 +362,25 @@ test('reorderProgramRelative reorders within a category and updates categoryId o
   assert.equal(reorderProgramRelative(progs, 'non-existent', 'prog-chrome', 'before'), progs);
 });
 
+test('reorderCategoryRelative moves subfolders before/after target and renumbers order sequentially', () => {
+  const cats = DEFAULT_LAUNCHER_CONFIG.categories;
+  // Move last category (cat-utilities) before cat-browser
+  const movedUp = reorderCategoryRelative(cats, 'cat-utilities', 'cat-browser', 'before');
+  assert.equal(movedUp[0].id, 'cat-utilities');
+  assert.equal(movedUp[1].id, 'cat-browser');
+  assert.deepEqual(movedUp.map((c) => c.order), movedUp.map((_, idx) => idx + 1));
+
+  // Move cat-browser after cat-office
+  const movedDown = reorderCategoryRelative(movedUp, 'cat-browser', 'cat-office', 'after');
+  const officeIdx = movedDown.findIndex((c) => c.id === 'cat-office');
+  assert.equal(movedDown[officeIdx + 1]?.id, 'cat-browser');
+  assert.deepEqual(movedDown.map((c) => c.order), movedDown.map((_, idx) => idx + 1));
+
+  // Self-drop or unknown ID returns unchanged array
+  assert.equal(reorderCategoryRelative(cats, 'cat-browser', 'cat-browser', 'before'), cats);
+  assert.equal(reorderCategoryRelative(cats, 'cat-missing', 'cat-browser', 'after'), cats);
+});
+
 test('moveProgramToCategory moves programs to populated or empty categories and handles same-category no-op', () => {
   const progs = DEFAULT_LAUNCHER_CONFIG.programs;
   // Move prog-whale (cat-browser) to cat-office
@@ -604,6 +624,18 @@ test('Windows .EXE generator and ZIP archive builder produce valid outputs', () 
   assert.ok(cs.includes('DropScaleAnim'));
   assert.ok(cs.includes('BroadcastPcDragFeedback'));
   assert.ok(cs.includes('DashStyle.Dash'));
+  assert.ok(cs.includes('DragGhostForm'));
+  assert.ok(cs.includes('0x0084'));
+  assert.ok(cs.includes('0x00000020'));
+  assert.ok(cs.includes('ShowDragGhost'));
+  assert.ok(cs.includes('MoveDragGhostToCursor'));
+  assert.ok(cs.includes('HideDragGhost'));
+  assert.ok(cs.includes('ReorderDropEdge'));
+  assert.ok(cs.includes('ShowDragGrip'));
+  assert.ok(cs.includes('ReorderCategoryRelative'));
+  assert.ok(cs.includes('ClearSidebarReorderEdges'));
+  assert.ok(cs.includes('CAT_REORDER|'));
+  assert.ok(cs.includes('MultiSelect = false'));
   assert.ok(cs.includes('primaryResolvedById'));
   assert.ok(cs.includes('autoTopSub'));
   assert.ok(!cs.includes('idKw.Contains(idTokLeaf)'));

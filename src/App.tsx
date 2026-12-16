@@ -58,6 +58,7 @@ import {
   normalizeExeRelativePath,
   parseLauncherBackupJson,
   pickBestExecutableFromList,
+  reorderCategoryRelative,
   reorderProgramRelative,
   serializeLauncherBackupJson,
   setProgramsSelectionByIds,
@@ -185,6 +186,7 @@ export default function App() {
   });
 
   const [draggedProgramId, setDraggedProgramId] = useState<string | null>(null);
+  const [draggedCategoryId, setDraggedCategoryId] = useState<string | null>(null);
   const [draggedPcItemId, setDraggedPcItemId] = useState<string | null>(null);
   const [externalFileDragActive, setExternalFileDragActive] = useState(false);
   const [recentlyDroppedCategoryId, setRecentlyDroppedCategoryId] = useState<
@@ -192,6 +194,10 @@ export default function App() {
   >(null);
   const [dropConfirmTick, setDropConfirmTick] = useState(0);
   const [dropRowTarget, setDropRowTarget] = useState<{
+    id: string;
+    position: 'before' | 'after';
+  } | null>(null);
+  const [dropCategoryReorder, setDropCategoryReorder] = useState<{
     id: string;
     position: 'before' | 'after';
   } | null>(null);
@@ -742,10 +748,12 @@ export default function App() {
 
   const resetDragState = () => {
     setDraggedProgramId(null);
+    setDraggedCategoryId(null);
     setDraggedPcItemId(null);
     setExternalFileDragActive(false);
     externalDragCounterRef.current = 0;
     setDropRowTarget(null);
+    setDropCategoryReorder(null);
     setDropCategoryTargetId(null);
   };
 
@@ -1048,6 +1056,15 @@ export default function App() {
     setDraggedProgramId(progId);
   };
 
+  const handleSidebarCategoryDragStart = (
+    e: React.DragEvent<HTMLElement>,
+    catId: string
+  ) => {
+    e.dataTransfer.setData('text/plain', `CAT_REORDER|${catId}`);
+    e.dataTransfer.effectAllowed = 'move';
+    setDraggedCategoryId(catId);
+  };
+
   const handlePcCandidateDragStart = (
     e: React.DragEvent<HTMLElement>,
     itemId: string
@@ -1061,6 +1078,9 @@ export default function App() {
     e: React.DragEvent<HTMLTableRowElement>,
     targetId: string
   ) => {
+    if (draggedCategoryId || draggedPcItemId) {
+      return;
+    }
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
     if (draggedProgramId === targetId) {
@@ -1088,7 +1108,12 @@ export default function App() {
   ) => {
     e.preventDefault();
     const srcId = draggedProgramId || e.dataTransfer.getData('text/plain');
-    if (!srcId || srcId === targetId || srcId.startsWith('PC_LOCAL|')) {
+    if (
+      !srcId ||
+      srcId === targetId ||
+      srcId.startsWith('PC_LOCAL|') ||
+      srcId.startsWith('CAT_REORDER|')
+    ) {
       resetDragState();
       return;
     }
@@ -1119,8 +1144,39 @@ export default function App() {
 
   const handleCategoryDragOver = (
     e: React.DragEvent<HTMLElement>,
-    catId: string
+    catId: string,
+    sourceSurface: 'sidebar' | 'quick' = 'quick'
   ) => {
+    if (draggedCategoryId) {
+      if (sourceSurface !== 'sidebar') {
+        if (dropCategoryTargetId) setDropCategoryTargetId(null);
+        return;
+      }
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      if (draggedCategoryId === catId) {
+        if (dropCategoryReorder) setDropCategoryReorder(null);
+        return;
+      }
+      const rect = e.currentTarget.getBoundingClientRect();
+      const pos: 'before' | 'after' =
+        e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+      if (
+        !dropCategoryReorder ||
+        dropCategoryReorder.id !== catId ||
+        dropCategoryReorder.position !== pos
+      ) {
+        setDropCategoryReorder({ id: catId, position: pos });
+      }
+      if (dropCategoryTargetId) {
+        setDropCategoryTargetId(null);
+      }
+      if (dropRowTarget) {
+        setDropRowTarget(null);
+      }
+      return;
+    }
+
     e.preventDefault();
     e.dataTransfer.dropEffect = draggedPcItemId ? 'copy' : 'move';
     if (dropCategoryTargetId !== catId) {
@@ -1133,9 +1189,41 @@ export default function App() {
 
   const handleCategoryDrop = async (
     e: React.DragEvent<HTMLElement>,
-    catId: string
+    catId: string,
+    sourceSurface: 'sidebar' | 'quick' = 'quick'
   ) => {
     e.preventDefault();
+    const rawCatReorderPayload = draggedCategoryId
+      ? `CAT_REORDER|${draggedCategoryId}`
+      : e.dataTransfer.getData('text/plain');
+
+    if (
+      rawCatReorderPayload &&
+      rawCatReorderPayload.startsWith('CAT_REORDER|')
+    ) {
+      const srcCatId = rawCatReorderPayload.slice('CAT_REORDER|'.length);
+      if (sourceSurface === 'sidebar' && srcCatId && srcCatId !== catId) {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const pos: 'before' | 'after' =
+          e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+        setConfig((prev) => ({
+          ...prev,
+          categories: reorderCategoryRelative(
+            prev.categories,
+            srcCatId,
+            catId,
+            pos
+          ),
+        }));
+        triggerDropConfirmFlash(srcCatId);
+        const srcCat = categoryMap.get(srcCatId);
+        const catLabel = srcCat ? getCategoryDisplayName(srcCat, lang) : srcCatId;
+        showDndToast(`${catLabel}: ${t.dragCategoryReorderedNotice}`);
+      }
+      resetDragState();
+      return;
+    }
+
     const payload =
       draggedPcItemId
         ? `PC_LOCAL|${draggedPcItemId}`
@@ -1193,6 +1281,7 @@ export default function App() {
         if (
           !draggedPcItemId &&
           !draggedProgramId &&
+          !draggedCategoryId &&
           e.dataTransfer.types.includes('Files')
         ) {
           externalDragCounterRef.current += 1;
@@ -1203,6 +1292,7 @@ export default function App() {
         if (
           !draggedPcItemId &&
           !draggedProgramId &&
+          !draggedCategoryId &&
           e.dataTransfer.types.includes('Files')
         ) {
           externalDragCounterRef.current = Math.max(
@@ -1632,21 +1722,52 @@ export default function App() {
                         externalFileDragActive ||
                         draggedProg?.categoryId !== cat.id);
                     const isConfirmedCatFlash = recentlyDroppedCategoryId === cat.id;
+                    const isSelfCatDragging = draggedCategoryId === cat.id;
+                    const isCatDropBefore =
+                      dropCategoryReorder?.id === cat.id &&
+                      dropCategoryReorder.position === 'before';
+                    const isCatDropAfter =
+                      dropCategoryReorder?.id === cat.id &&
+                      dropCategoryReorder.position === 'after';
 
                     return (
                       <div
                         key={cat.id}
+                        draggable
                         data-drop-category-id={cat.id}
                         data-drop-active={isDropCatTarget ? 'true' : 'false'}
-                        onDragOver={(e) => handleCategoryDragOver(e, cat.id)}
-                        onDragLeave={() => {
-                          if (dropCategoryTargetId === cat.id) {
-                            setDropCategoryTargetId(null);
+                        onDragStart={(e) =>
+                          handleSidebarCategoryDragStart(e, cat.id)
+                        }
+                        onDragEnd={resetDragState}
+                        onDragOver={(e) =>
+                          handleCategoryDragOver(e, cat.id, 'sidebar')
+                        }
+                        onDragLeave={(e) => {
+                          if (
+                            !e.currentTarget.contains(
+                              e.relatedTarget as Node | null
+                            )
+                          ) {
+                            if (dropCategoryTargetId === cat.id) {
+                              setDropCategoryTargetId(null);
+                            }
+                            if (dropCategoryReorder?.id === cat.id) {
+                              setDropCategoryReorder(null);
+                            }
                           }
                         }}
-                        onDrop={(e) => void handleCategoryDrop(e, cat.id)}
+                        onDrop={(e) =>
+                          void handleCategoryDrop(e, cat.id, 'sidebar')
+                        }
                         className={`group flex items-center gap-1.5 rounded-lg transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] origin-left ${
-                          isDropCatTarget
+                          isSelfCatDragging
+                            ? 'opacity-45 scale-[0.98]'
+                            : isCatDropBefore
+                            ? 'bg-sky-100/80 dark:bg-sky-900/35 shadow-[inset_0_3px_0_0_#0284C7] dark:shadow-[inset_0_3px_0_0_#38BDF8] p-0.5 -m-0.5'
+                            : isCatDropAfter
+                            ? 'bg-sky-100/80 dark:bg-sky-900/35 shadow-[inset_0_-3px_0_0_#0284C7] dark:shadow-[inset_0_-3px_0_0_#38BDF8] p-0.5 -m-0.5'
+                            : isDropCatTarget
                             ? 'dnd-drop-target-active scale-[1.04] bg-sky-100/85 dark:bg-sky-900/60 p-0.5 -m-0.5'
                             : isConfirmedCatFlash
                             ? 'dnd-drop-confirm-flash bg-emerald-100/80 dark:bg-emerald-900/45 p-0.5 -m-0.5'
@@ -1658,7 +1779,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => setActiveCategoryId(cat.id)}
-                          className={`relative flex-1 min-w-0 flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm font-medium text-left transition-all duration-200 ${
+                          className={`relative flex-1 min-w-0 flex items-center justify-between gap-2 px-2.5 py-2.5 rounded-lg text-sm font-medium text-left transition-all duration-200 ${
                             isDropCatTarget
                               ? 'emboss-btn border-cyan-400 text-cyan-800 dark:text-cyan-100 font-semibold'
                               : isConfirmedCatFlash
@@ -1686,8 +1807,18 @@ export default function App() {
                               />
                             </>
                           )}
-                          <span className="relative z-10 truncate">
-                            {getCategoryDisplayName(cat, lang)}
+                          <span className="relative z-10 flex items-center gap-1.5 min-w-0">
+                            <GripVertical
+                              className={`w-3.5 h-3.5 shrink-0 cursor-grab active:cursor-grabbing transition-opacity ${
+                                isSelected
+                                  ? 'text-blue-200/80 group-hover:text-white'
+                                  : 'text-slate-400/70 group-hover:text-slate-600 dark:text-slate-500 dark:group-hover:text-slate-300'
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">
+                              {getCategoryDisplayName(cat, lang)}
+                            </span>
                           </span>
                           <span
                             className={`relative z-10 text-xs tabular-nums shrink-0 ${

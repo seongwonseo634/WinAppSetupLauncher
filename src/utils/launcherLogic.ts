@@ -708,6 +708,36 @@ export function updateCategory(
   );
 }
 
+export function reorderCategoryRelative(
+  categories: CategoryFolder[],
+  draggedId: string,
+  targetId: string,
+  position: 'before' | 'after' = 'before'
+): CategoryFolder[] {
+  if (!draggedId || !targetId || draggedId === targetId) return categories;
+  const sorted = sortCategories(categories);
+  const draggedIdx = sorted.findIndex((c) => c.id === draggedId);
+  const targetOrigIdx = sorted.findIndex((c) => c.id === targetId);
+  if (draggedIdx < 0 || targetOrigIdx < 0) return categories;
+
+  const draggedItem = sorted[draggedIdx];
+  const withoutDragged = sorted.filter((c) => c.id !== draggedId);
+  const newTargetIdx = withoutDragged.findIndex((c) => c.id === targetId);
+  if (newTargetIdx < 0) return categories;
+
+  const insertIdx = position === 'after' ? newTargetIdx + 1 : newTargetIdx;
+  const reordered = [
+    ...withoutDragged.slice(0, insertIdx),
+    draggedItem,
+    ...withoutDragged.slice(insertIdx),
+  ];
+
+  return reordered.map((cat, idx) => ({
+    ...cat,
+    order: idx + 1,
+  }));
+}
+
 export function deleteCategoryAndPrograms(
   categories: CategoryFolder[],
   programs: ProgramItem[],

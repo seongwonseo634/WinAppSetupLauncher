@@ -124,6 +124,7 @@ export const UI_COPY: Record<
     dragDropHint: string;
     dragMovedToCategory: string;
     dragReorderedNotice: string;
+    dragCategoryReorderedNotice: string;
     installDelayLabel: string;
     installDelayDesc: string;
     installDelayUnit: string;
@@ -384,6 +385,7 @@ export const UI_COPY: Record<
     dragDropHint: '드래그하여 순서·카테고리 이동',
     dragMovedToCategory: '카테고리로 이동했습니다.',
     dragReorderedNotice: '프로그램 순서가 변경되었습니다.',
+    dragCategoryReorderedNotice: '서브폴더 순서가 변경되었습니다.',
     installDelayLabel: '설치 지연 (초)',
     installDelayDesc:
       '여러 프로그램을 연속 설치할 때 각 설치 사이의 정리·대기 시간을 확보하여 설치기 잠금 및 경쟁 조건을 방지합니다.',
@@ -655,6 +657,7 @@ export const UI_COPY: Record<
     dragDropHint: 'Drag rows to reorder or move categories',
     dragMovedToCategory: 'Moved to category:',
     dragReorderedNotice: 'Program order updated.',
+    dragCategoryReorderedNotice: 'Subfolder order updated.',
     installDelayLabel: 'Install Delay (sec)',
     installDelayDesc:
       'Adds a cleanup cooldown between queued installers so Windows Installer locks and background services settle without race conditions.',

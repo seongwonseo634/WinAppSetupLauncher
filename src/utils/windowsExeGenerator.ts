@@ -798,6 +798,8 @@ ${emojiInitLines}
         public bool IsDropSuccess;
         public bool IsSelected;
         public bool UseExternalAnimClock;
+        public bool ShowDragGrip;
+        public int ReorderDropEdge; // 0 = none, 1 = top insertion line, 2 = bottom insertion line
         public DialogResult DialogResult { get; set; }
 
         private bool IsHovered;
@@ -1357,12 +1359,27 @@ ${emojiInitLines}
             {
                 int badgeReserve = string.IsNullOrEmpty(BadgeText) ? 10 : 38;
                 int textStartX = rect.X + 10;
+                if (ShowDragGrip)
+                {
+                    Color sbGripCol = (Variant == 1 || IsDropSuccess) ? Color.FromArgb(215, 255, 255, 255) : Color.FromArgb(145, fgCol);
+                    int sbGripMidY = rect.Y + (rect.Height / 2);
+                    using (var sbGripBrush = new SolidBrush(sbGripCol))
+                    {
+                        for (int sgRow = -1; sgRow <= 1; sgRow++)
+                        {
+                            int sgy = sbGripMidY + sgRow * 4 - 1;
+                            pevent.Graphics.FillRectangle(sbGripBrush, rect.X + 6, sgy, 2, 2);
+                            pevent.Graphics.FillRectangle(sbGripBrush, rect.X + 10, sgy, 2, 2);
+                        }
+                    }
+                    textStartX += 7;
+                }
                 if (!string.IsNullOrEmpty(IconEmoji))
                 {
                     int emSz = Math.Max(12, Math.Min(IconSize, rect.Height - 8));
-                    Rectangle btnEmRect = new Rectangle(rect.X + 9, rect.Y + (rect.Height - emSz) / 2, emSz, emSz);
+                    Rectangle btnEmRect = new Rectangle(textStartX, rect.Y + (rect.Height - emSz) / 2, emSz, emSz);
                     ColorEmojiStore.DrawEmoji(pevent.Graphics, IconEmoji, btnEmRect, Font, fgCol);
-                    textStartX = rect.X + 9 + emSz + 7;
+                    textStartX += emSz + 7;
                 }
                 Rectangle textRect = new Rectangle(textStartX, rect.Y, Math.Max(10, rect.Right - textStartX - badgeReserve), rect.Height);
                 TextRenderer.DrawText(
@@ -1434,6 +1451,20 @@ ${emojiInitLines}
                         fgCol,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix
                     );
+                }
+            }
+
+            if (ReorderDropEdge == 1 || ReorderDropEdge == 2)
+            {
+                int edgeLineY = (ReorderDropEdge == 1) ? 2 : Math.Max(3, ClientRectangle.Height - 3);
+                using (var edgePen = new Pen(Palette.AccentBlue, 3f))
+                {
+                    pevent.Graphics.DrawLine(edgePen, 4, edgeLineY, Math.Max(8, ClientRectangle.Width - 5), edgeLineY);
+                }
+                using (var edgeCapBrush = new SolidBrush(Palette.AccentBlue))
+                {
+                    pevent.Graphics.FillEllipse(edgeCapBrush, 2, edgeLineY - 3, 6, 6);
+                    pevent.Graphics.FillEllipse(edgeCapBrush, Math.Max(6, ClientRectangle.Width - 9), edgeLineY - 3, 6, 6);
                 }
             }
         }
@@ -2521,6 +2552,172 @@ ${emojiInitLines}
         }
     }
 
+    public class DragGhostForm : Form
+    {
+        private ThemePalette GhostPalette;
+        private string GhostTitle = "";
+        private string GhostSubtitle = "";
+        private string GhostBadge = "";
+        private string GhostEmoji = "";
+        private Image GhostIcon = null;
+        private readonly Font GhostTitleFont = new Font("Malgun Gothic", 9.5f, FontStyle.Bold);
+        private readonly Font GhostSubFont = new Font("Malgun Gothic", 8.2f, FontStyle.Regular);
+        private readonly Font GhostEmojiFont = new Font("Segoe UI Emoji", 13f, FontStyle.Regular);
+
+        protected override bool ShowWithoutActivation
+        {
+            get { return true; }
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= 0x08000000 | 0x00000080 | 0x00000020 | 0x00080000;
+                return cp;
+            }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x0084)
+            {
+                m.Result = new IntPtr(-1);
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        public DragGhostForm()
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            ShowInTaskbar = false;
+            TopMost = true;
+            Opacity = 0.86;
+            Enabled = false;
+            DoubleBuffered = true;
+            Size = new Size(320, 54);
+        }
+
+        public void SetPreview(ThemePalette pal, string title, string subtitle, string badge, string emoji, Image iconBmp)
+        {
+            GhostPalette = pal;
+            GhostTitle = title ?? "";
+            GhostSubtitle = subtitle ?? "";
+            GhostBadge = badge ?? "";
+            GhostEmoji = emoji ?? "";
+            GhostIcon = iconBmp;
+
+            int titleMeasure = TextRenderer.MeasureText(GhostTitle, GhostTitleFont, new Size(300, 24), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
+            int subMeasure = string.IsNullOrEmpty(GhostSubtitle)
+                ? 0
+                : TextRenderer.MeasureText(GhostSubtitle, GhostSubFont, new Size(300, 20), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
+            int badgeExtra = string.IsNullOrEmpty(GhostBadge)
+                ? 16
+                : (TextRenderer.MeasureText(GhostBadge, GhostSubFont, new Size(160, 20), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width + 32);
+            int targetW = Math.Max(220, Math.Min(440, 62 + Math.Max(titleMeasure, subMeasure) + badgeExtra));
+            int targetH = string.IsNullOrEmpty(GhostSubtitle) ? 44 : 54;
+            if (Size.Width != targetW || Size.Height != targetH)
+            {
+                Size = new Size(targetW, targetH);
+            }
+            Invalidate();
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            ThemePalette gp = GhostPalette ?? ThemePalette.Create(false);
+            using (var bgBrush = new SolidBrush(gp.Surface))
+            {
+                e.Graphics.FillRectangle(bgBrush, ClientRectangle);
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            ThemePalette gp = GhostPalette ?? ThemePalette.Create(false);
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            Rectangle gCard = new Rectangle(0, 0, Math.Max(10, ClientRectangle.Width - 1), Math.Max(10, ClientRectangle.Height - 1));
+            using (var gPath = GdiHelper.RoundedRect(gCard, 10))
+            {
+                using (var gFill = new SolidBrush(gp.TintSky))
+                {
+                    e.Graphics.FillPath(gFill, gPath);
+                }
+                using (var gPen = new Pen(gp.AccentBlue, 1.8f))
+                {
+                    e.Graphics.DrawPath(gPen, gPath);
+                }
+            }
+
+            int iconBoxSz = string.IsNullOrEmpty(GhostSubtitle) ? 28 : 34;
+            Rectangle gIconBox = new Rectangle(10, (ClientRectangle.Height - iconBoxSz) / 2, iconBoxSz, iconBoxSz);
+            using (var giPath = GdiHelper.RoundedRect(gIconBox, 8))
+            using (var giFill = new SolidBrush(gp.IconTileBg))
+            using (var giBorder = new Pen(gp.IconTileBorder, 1f))
+            {
+                e.Graphics.FillPath(giFill, giPath);
+                e.Graphics.DrawPath(giBorder, giPath);
+            }
+
+            if (GhostIcon != null)
+            {
+                Rectangle gBmpRect = new Rectangle(gIconBox.Left + 5, gIconBox.Top + 5, iconBoxSz - 10, iconBoxSz - 10);
+                FileIconStore.DrawImageFit(e.Graphics, GhostIcon, gBmpRect);
+            }
+            else if (!string.IsNullOrEmpty(GhostEmoji))
+            {
+                Rectangle gEmRect = new Rectangle(gIconBox.Left + 5, gIconBox.Top + 5, iconBoxSz - 10, iconBoxSz - 10);
+                ColorEmojiStore.DrawEmoji(e.Graphics, GhostEmoji, gEmRect, GhostEmojiFont, gp.FgPrimary);
+            }
+
+            int badgeReserveW = 10;
+            if (!string.IsNullOrEmpty(GhostBadge))
+            {
+                int bdgTxtW = TextRenderer.MeasureText(GhostBadge, GhostSubFont, new Size(150, 20), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
+                int bdgW = Math.Max(34, Math.Min(140, bdgTxtW + 14));
+                Rectangle bdgRect = new Rectangle(ClientRectangle.Width - bdgW - 10, (ClientRectangle.Height - 22) / 2, bdgW, 22);
+                using (var bdgPath = GdiHelper.RoundedRect(bdgRect, 6))
+                using (var bdgFill = new SolidBrush(gp.Well))
+                using (var bdgBorder = new Pen(gp.BorderSoft, 1f))
+                {
+                    e.Graphics.FillPath(bdgFill, bdgPath);
+                    e.Graphics.DrawPath(bdgBorder, bdgPath);
+                }
+                TextRenderer.DrawText(e.Graphics, GhostBadge, GhostSubFont, bdgRect, gp.AccentViolet, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                badgeReserveW = bdgW + 18;
+            }
+
+            int txtLeft = gIconBox.Right + 10;
+            int txtW = Math.Max(30, ClientRectangle.Width - txtLeft - badgeReserveW);
+            if (string.IsNullOrEmpty(GhostSubtitle))
+            {
+                Rectangle gTitleRect = new Rectangle(txtLeft, 6, txtW, ClientRectangle.Height - 12);
+                TextRenderer.DrawText(e.Graphics, GhostTitle, GhostTitleFont, gTitleRect, gp.FgPrimary, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            }
+            else
+            {
+                Rectangle gTitleRect = new Rectangle(txtLeft, 7, txtW, 20);
+                TextRenderer.DrawText(e.Graphics, GhostTitle, GhostTitleFont, gTitleRect, gp.FgPrimary, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                Rectangle gSubRect = new Rectangle(txtLeft, 28, txtW, 18);
+                TextRenderer.DrawText(e.Graphics, GhostSubtitle, GhostSubFont, gSubRect, gp.FgSecondary, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                try { GhostTitleFont.Dispose(); } catch { }
+                try { GhostSubFont.Dispose(); } catch { }
+                try { GhostEmojiFont.Dispose(); } catch { }
+            }
+            base.Dispose(disposing);
+        }
+    }
+
     public class LauncherForm : Form
     {
         private readonly List<CategoryDef> Categories = new List<CategoryDef>();
@@ -2635,7 +2832,11 @@ ${emojiInitLines}
         private int HoveredColIndex = -1;
         private int HoveredActionSub = -1; // -1: none, 0: run, 1: edit, 2: delete
         private string DragSourceProgId = null;
+        private string ActiveDraggingProgId = null;
         private Point DragStartMousePos = Point.Empty;
+        private string DragSourceCatId = null;
+        private Point CatDragStartMousePos = Point.Empty;
+        private DragGhostForm ActiveDragGhost = null;
         private int DragTargetRowIndex = -1;
         private bool DragInsertAfter = false;
         private readonly Dictionary<string, string> ResolvedPathCache = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -2664,6 +2865,7 @@ ${emojiInitLines}
             DragAnimTimer.Tick += (s, e) => StepAllDragAnimations(false);
             this.FormClosed += (s, e) =>
             {
+                HideDragGhost();
                 try { UiToolTip.Dispose(); } catch { }
                 try
                 {
@@ -3437,6 +3639,7 @@ ${progInitLines}
                 string pcDragPayload = "PC_IMPORT|" + dragPcEntry.Kind + "|" + dragPcEntry.FullPath;
                 IsInInternalDoDragDrop = true;
                 BroadcastPcDragFeedback(true);
+                ShowDragGhostForPcEntry(dragPcEntry, dragLvItem);
                 try
                 {
                     PcResultsList.DoDragDrop(pcDragPayload, DragDropEffects.Copy);
@@ -3445,6 +3648,7 @@ ${progInitLines}
                 {
                     IsInInternalDoDragDrop = false;
                     BroadcastPcDragFeedback(false);
+                    HideDragGhost();
                 }
             };
             PcResultsList.DoubleClick += (s, e) =>
@@ -3478,6 +3682,7 @@ ${progInitLines}
             {
                 Dock = DockStyle.Fill,
                 AllowDrop = true,
+                MultiSelect = false,
                 AllowUserToAddRows = false,
                 AllowUserToDeleteRows = false,
                 AllowUserToResizeRows = false,
@@ -3560,9 +3765,15 @@ ${progInitLines}
                 if (targetProg == null) return;
                 if (e.ColumnIndex == 0)
                 {
-                    targetProg.Checked = !targetProg.Checked;
-                    UpdateSelectionCounts();
-                    ProgramGrid.InvalidateRow(e.RowIndex);
+                    Rectangle clkCell0 = ProgramGrid.GetCellDisplayRectangle(0, e.RowIndex, false);
+                    Point clkPt0 = ProgramGrid.PointToClient(Control.MousePosition);
+                    int cbLeft0 = clkCell0.Left + Math.Max(18, (clkCell0.Width - 18) / 2 + 6);
+                    if (clkPt0.X >= cbLeft0 - 4)
+                    {
+                        targetProg.Checked = !targetProg.Checked;
+                        UpdateSelectionCounts();
+                        ProgramGrid.InvalidateRow(e.RowIndex);
+                    }
                 }
                 else if (e.ColumnIndex == 3)
                 {
@@ -3608,10 +3819,28 @@ ${progInitLines}
             };
             ProgramGrid.CellMouseDown += (s, e) =>
             {
-                if (e.RowIndex >= 0 && e.Button == MouseButtons.Left && (e.ColumnIndex == 1 || e.ColumnIndex == 2))
+                if (e.RowIndex >= 0 && e.Button == MouseButtons.Left && e.ColumnIndex >= 0 && e.ColumnIndex <= 3)
                 {
-                    DragSourceProgId = ProgramGrid.Rows[e.RowIndex].Tag as string;
-                    DragStartMousePos = Control.MousePosition;
+                    if (e.ColumnIndex == 0)
+                    {
+                        Rectangle mdCell0 = ProgramGrid.GetCellDisplayRectangle(0, e.RowIndex, false);
+                        Point mdPt0 = ProgramGrid.PointToClient(Control.MousePosition);
+                        int mdCbLeft = mdCell0.Left + Math.Max(18, (mdCell0.Width - 18) / 2 + 6);
+                        if (mdPt0.X < mdCbLeft - 2)
+                        {
+                            DragSourceProgId = ProgramGrid.Rows[e.RowIndex].Tag as string;
+                            DragStartMousePos = Control.MousePosition;
+                        }
+                        else
+                        {
+                            DragSourceProgId = null;
+                        }
+                    }
+                    else
+                    {
+                        DragSourceProgId = ProgramGrid.Rows[e.RowIndex].Tag as string;
+                        DragStartMousePos = Control.MousePosition;
+                    }
                 }
                 else
                 {
@@ -3628,8 +3857,11 @@ ${progInitLines}
                     {
                         string payloadId = DragSourceProgId;
                         DragSourceProgId = null;
+                        ActiveDraggingProgId = payloadId;
                         IsInInternalDoDragDrop = true;
                         BroadcastPcDragFeedback(true);
+                        ShowDragGhostForProgram(payloadId);
+                        ProgramGrid.Invalidate();
                         try
                         {
                             ProgramGrid.DoDragDrop(payloadId, DragDropEffects.Move);
@@ -3638,6 +3870,8 @@ ${progInitLines}
                         {
                             IsInInternalDoDragDrop = false;
                             BroadcastPcDragFeedback(false);
+                            HideDragGhost();
+                            ActiveDraggingProgId = null;
                             DragTargetRowIndex = -1;
                             DragInsertAfter = false;
                             ProgramGrid.Invalidate();
@@ -3656,15 +3890,19 @@ ${progInitLines}
                     else if (mmEditR.Contains(e.Location)) mmSub = 1;
                     else if (mmDelR.Contains(e.Location)) mmSub = 2;
                 }
+                bool mmCol0Grip = false;
+                if (mmHit.RowIndex >= 0 && mmHit.ColumnIndex == 0)
+                {
+                    Rectangle mmCell0 = ProgramGrid.GetCellDisplayRectangle(0, mmHit.RowIndex, false);
+                    int mmCbLeft = mmCell0.Left + Math.Max(18, (mmCell0.Width - 18) / 2 + 6);
+                    if (e.X < mmCbLeft - 2) mmCol0Grip = true;
+                }
                 if (mmSub != HoveredActionSub || mmHit.RowIndex != HoveredRowIndex || mmHit.ColumnIndex != HoveredColIndex)
                 {
                     int mmOldRow = HoveredRowIndex;
                     HoveredRowIndex = mmHit.RowIndex;
                     HoveredColIndex = mmHit.ColumnIndex;
                     HoveredActionSub = mmSub;
-                    ProgramGrid.Cursor = (HoveredRowIndex >= 0 && (HoveredColIndex == 0 || HoveredColIndex == 3 || (HoveredColIndex == 4 && HoveredActionSub >= 0)))
-                        ? Cursors.Hand
-                        : Cursors.Default;
                     if (mmOldRow >= 0 && mmOldRow < ProgramGrid.Rows.Count && mmOldRow != HoveredRowIndex)
                     {
                         ProgramGrid.InvalidateRow(mmOldRow);
@@ -3674,6 +3912,19 @@ ${progInitLines}
                         ProgramGrid.InvalidateRow(HoveredRowIndex);
                     }
                 }
+                if (mmHit.RowIndex >= 0)
+                {
+                    if (mmHit.ColumnIndex == 0)
+                        ProgramGrid.Cursor = mmCol0Grip ? Cursors.SizeAll : Cursors.Hand;
+                    else if (mmHit.ColumnIndex == 3 || (mmHit.ColumnIndex == 4 && mmSub >= 0))
+                        ProgramGrid.Cursor = Cursors.Hand;
+                    else
+                        ProgramGrid.Cursor = Cursors.Default;
+                }
+                else
+                {
+                    ProgramGrid.Cursor = Cursors.Default;
+                }
             };
             ProgramGrid.MouseUp += (s, e) =>
             {
@@ -3681,13 +3932,16 @@ ${progInitLines}
             };
             ProgramGrid.DragOver += (s, e) =>
             {
+                MoveDragGhostToCursor();
                 if (!e.Data.GetDataPresent(typeof(string)))
                 {
                     e.Effect = DragDropEffects.None;
                     return;
                 }
                 string overId = e.Data.GetData(typeof(string)) as string;
-                if (string.IsNullOrEmpty(overId))
+                if (string.IsNullOrEmpty(overId) ||
+                    overId.StartsWith("PC_IMPORT|", StringComparison.Ordinal) ||
+                    overId.StartsWith("CAT_REORDER|", StringComparison.Ordinal))
                 {
                     e.Effect = DragDropEffects.None;
                     return;
@@ -3708,6 +3962,7 @@ ${progInitLines}
                     DragInsertAfter = nextAfter;
                     ProgramGrid.Invalidate();
                 }
+                PumpDragVisualsNow();
             };
             ProgramGrid.DragLeave += (s, e) =>
             {
@@ -3724,9 +3979,16 @@ ${progInitLines}
                 DragInsertAfter = false;
                 if (!e.Data.GetDataPresent(typeof(string))) return;
                 string dropSrcId = e.Data.GetData(typeof(string)) as string;
+                if (string.IsNullOrEmpty(dropSrcId) ||
+                    dropSrcId.StartsWith("PC_IMPORT|", StringComparison.Ordinal) ||
+                    dropSrcId.StartsWith("CAT_REORDER|", StringComparison.Ordinal))
+                {
+                    ProgramGrid.Invalidate();
+                    return;
+                }
                 Point dropClientPt = ProgramGrid.PointToClient(new Point(e.X, e.Y));
                 DataGridView.HitTestInfo dropHit = ProgramGrid.HitTest(dropClientPt.X, dropClientPt.Y);
-                if (string.IsNullOrEmpty(dropSrcId) || dropHit.RowIndex < 0 || dropHit.RowIndex >= ProgramGrid.Rows.Count)
+                if (dropHit.RowIndex < 0 || dropHit.RowIndex >= ProgramGrid.Rows.Count)
                 {
                     ProgramGrid.Invalidate();
                     return;
@@ -3982,11 +4244,13 @@ ${progInitLines}
             var prog = Programs.FirstOrDefault(p => p.Id == id);
             if (prog == null) return;
 
+            bool isRowBeingDragged = !string.IsNullOrEmpty(ActiveDraggingProgId) && ActiveDraggingProgId == id;
             bool isChecked = prog.Checked;
             bool isRowHovered = (e.RowIndex == HoveredRowIndex);
-            Color rowBg = isChecked
+            Color baseRowBg = isChecked
                 ? (isRowHovered ? Palette.CheckedHoverRow : Palette.CheckedRow)
                 : (isRowHovered ? Palette.HoverRow : Palette.Surface);
+            Color rowBg = isRowBeingDragged ? Palette.TintSky : baseRowBg;
 
             if (e.ColumnIndex == 0)
             {
@@ -4000,10 +4264,22 @@ ${progInitLines}
                     e.Graphics.DrawLine(sep0, e.CellBounds.Left, e.CellBounds.Bottom - 1, e.CellBounds.Right, e.CellBounds.Bottom - 1);
                 }
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                int gripDotX = e.CellBounds.Left + 5;
+                int gripMidY = e.CellBounds.Top + (e.CellBounds.Height / 2);
+                Color gripCol = (isRowHovered && HoveredColIndex == 0) ? Palette.AccentBlue : Palette.FgSecondary;
+                using (var gripBrush = new SolidBrush(Color.FromArgb(165, gripCol)))
+                {
+                    for (int gRow = -1; gRow <= 1; gRow++)
+                    {
+                        int gy = gripMidY + gRow * 5 - 1;
+                        e.Graphics.FillRectangle(gripBrush, gripDotX, gy, 2, 2);
+                        e.Graphics.FillRectangle(gripBrush, gripDotX + 4, gy, 2, 2);
+                    }
+                }
                 bool isCbHover = isRowHovered && HoveredColIndex == 0;
                 int cbSize = 18;
                 Rectangle cbRect = new Rectangle(
-                    e.CellBounds.Left + (e.CellBounds.Width - cbSize) / 2,
+                    e.CellBounds.Left + Math.Max(18, (e.CellBounds.Width - cbSize) / 2 + 6),
                     e.CellBounds.Top + (e.CellBounds.Height - cbSize) / 2,
                     cbSize,
                     cbSize
@@ -4473,6 +4749,108 @@ ${progInitLines}
             FooterInstallBtn.Invalidate();
         }
 
+        private void ShowDragGhost(string title, string subtitle, string badge, string emoji, Image iconBmp)
+        {
+            if (IsDisposed) return;
+            if (ActiveDragGhost == null || ActiveDragGhost.IsDisposed)
+            {
+                ActiveDragGhost = new DragGhostForm();
+            }
+            ActiveDragGhost.SetPreview(Palette, title, subtitle, badge, emoji, iconBmp);
+            Point curPt = Control.MousePosition;
+            ActiveDragGhost.Location = new Point(curPt.X + 14, curPt.Y + 16);
+            if (!ActiveDragGhost.Visible)
+            {
+                ActiveDragGhost.Show(this);
+            }
+            ActiveDragGhost.Update();
+        }
+
+        private void ShowDragGhostForProgram(string progId)
+        {
+            var gProg = Programs.FirstOrDefault(p => p.Id == progId);
+            if (gProg == null) return;
+            var gCat = Categories.FirstOrDefault(c => c.Id == gProg.CategoryId);
+            string gTitle = IsKorean ? gProg.NameKo : (string.IsNullOrEmpty(gProg.NameEn) ? gProg.NameKo : gProg.NameEn);
+            string gSub = NormalizeRelPath(gProg.ExeName);
+            string gBadge = gCat != null ? GetCatTitle(gCat) : "";
+            string gResolved = null;
+            ResolvedPathCache.TryGetValue(gProg.Id, out gResolved);
+            Image gBmp = ShouldUseFileIcon(gProg, gResolved) ? FileIconStore.GetFileIcon(gResolved) : null;
+            string gEm = string.IsNullOrEmpty(gProg.Emoji) ? "\\u2699\\ufe0f" : gProg.Emoji;
+            ShowDragGhost(gTitle, gSub, gBadge, gEm, gBmp);
+        }
+
+        private void ShowDragGhostForPcEntry(PcFoundEntry pcEntry, ListViewItem lvItem)
+        {
+            if (pcEntry == null) return;
+            string pcTitle = pcEntry.DisplayName ?? "";
+            string pcSub = pcEntry.FullPath ?? "";
+            string pcBadge = pcEntry.Kind == "dir"
+                ? (IsKorean ? "폴더" : "Folder")
+                : (IsKorean ? "파일" : "File");
+            Image pcBmp = null;
+            if (lvItem != null && lvItem.ImageIndex >= 0 && PcResultsIcons != null && lvItem.ImageIndex < PcResultsIcons.Images.Count)
+            {
+                pcBmp = PcResultsIcons.Images[lvItem.ImageIndex];
+            }
+            string pcEm = pcEntry.Kind == "dir" ? "\\ud83d\\udcc2" : "\\ud83d\\udcbf";
+            ShowDragGhost(pcTitle, pcSub, pcBadge, pcEm, pcBmp);
+        }
+
+        private void ShowDragGhostForCategory(CategoryDef catDef, int itemCount)
+        {
+            if (catDef == null) return;
+            string cTitle = GetCatTitle(catDef);
+            string cSub = catDef.FolderName ?? "";
+            string cBadge = string.Format("{0}", itemCount);
+            string cEm = string.IsNullOrEmpty(catDef.Emoji) ? "\\ud83d\\udcc1" : catDef.Emoji;
+            ShowDragGhost(cTitle, cSub, cBadge, cEm, null);
+        }
+
+        private void MoveDragGhostToCursor()
+        {
+            if (ActiveDragGhost != null && !ActiveDragGhost.IsDisposed && ActiveDragGhost.Visible)
+            {
+                Point curPt = Control.MousePosition;
+                Point targetPt = new Point(curPt.X + 14, curPt.Y + 16);
+                if (ActiveDragGhost.Location != targetPt)
+                {
+                    ActiveDragGhost.Location = targetPt;
+                }
+            }
+        }
+
+        private void HideDragGhost()
+        {
+            if (ActiveDragGhost != null)
+            {
+                try
+                {
+                    if (!ActiveDragGhost.IsDisposed)
+                    {
+                        ActiveDragGhost.Hide();
+                        ActiveDragGhost.Dispose();
+                    }
+                }
+                catch { }
+                ActiveDragGhost = null;
+            }
+        }
+
+        private void ClearSidebarReorderEdges()
+        {
+            for (int clrIdx = 0; clrIdx < CategoryButtons.Count; clrIdx++)
+            {
+                EmbossedButton clrBtn = CategoryButtons[clrIdx];
+                if (clrBtn != null && !clrBtn.IsDisposed && clrBtn.ReorderDropEdge != 0)
+                {
+                    clrBtn.ReorderDropEdge = 0;
+                    clrBtn.Invalidate();
+                }
+            }
+        }
+
         private void EnsureDragAnimTimerRunning()
         {
             if (DragAnimTimer != null && !DragAnimTimer.Enabled)
@@ -4483,6 +4861,7 @@ ${progInitLines}
 
         private void PumpDragVisualsNow()
         {
+            MoveDragGhostToCursor();
             int nowTick = Environment.TickCount;
             if (unchecked(nowTick - LastDragPumpTick) >= 24)
             {
@@ -4494,6 +4873,7 @@ ${progInitLines}
         private void StepAllDragAnimations(bool forceUpdate)
         {
             if (IsDisposed) return;
+            MoveDragGhostToCursor();
             bool anyActive = false;
 
             if (IsDragBroadcastActive && !IsInInternalDoDragDrop)
@@ -4505,6 +4885,7 @@ ${progInitLines}
                     {
                         ExternalDragIdleTicks = 0;
                         BroadcastPcDragFeedback(false);
+                        HideDragGhost();
                     }
                 }
                 else
@@ -4603,19 +4984,57 @@ ${progInitLines}
                     Radius = 9,
                     Palette = Palette,
                     AlignLeftText = true,
+                    ShowDragGrip = true,
                     UseExternalAnimClock = true,
                     BadgeText = cnt.ToString(),
                     IconEmoji = catEmBtn,
                     IconSize = 16,
                     Text = catNameBtn,
                     Variant = ActiveCategoryId == catId ? 1 : 5,
-                    Font = ActiveCategoryId == catId ? BoldUiFont : Font
+                    Font = ActiveCategoryId == catId ? BoldUiFont : Font,
+                    Tag = catId
                 };
                 btn.Click += (s, e) =>
                 {
                     ActiveCategoryId = catId;
                     RefreshCategories();
                     RefreshGrid();
+                };
+                btn.MouseDown += (s, e) =>
+                {
+                    if (e.Button == MouseButtons.Left)
+                    {
+                        DragSourceCatId = catId;
+                        CatDragStartMousePos = Control.MousePosition;
+                    }
+                };
+                btn.MouseUp += (s, e) =>
+                {
+                    DragSourceCatId = null;
+                };
+                btn.GiveFeedback += (s, e) => PumpDragVisualsNow();
+                btn.MouseMove += (s, e) =>
+                {
+                    if (DragSourceCatId == catId && (Control.MouseButtons & MouseButtons.Left) == MouseButtons.Left)
+                    {
+                        Point sbCurPt = Control.MousePosition;
+                        if (Math.Abs(sbCurPt.X - CatDragStartMousePos.X) >= 6 || Math.Abs(sbCurPt.Y - CatDragStartMousePos.Y) >= 6)
+                        {
+                            DragSourceCatId = null;
+                            IsInInternalDoDragDrop = true;
+                            ShowDragGhostForCategory(catItemRef, cnt);
+                            try
+                            {
+                                btn.DoDragDrop("CAT_REORDER|" + catId, DragDropEffects.Move);
+                            }
+                            finally
+                            {
+                                IsInInternalDoDragDrop = false;
+                                HideDragGhost();
+                                ClearSidebarReorderEdges();
+                            }
+                        }
+                    }
                 };
                 btn.AllowDrop = true;
                 if (PendingSidebarDropFlash && !string.IsNullOrEmpty(RecentlyDroppedCategoryId) && RecentlyDroppedCategoryId == catId && DateTime.UtcNow < RecentlyDroppedUntilUtc)
@@ -4634,6 +5053,34 @@ ${progInitLines}
                     else if (e.Data.GetDataPresent(typeof(string)))
                     {
                         string entStr = e.Data.GetData(typeof(string)) as string;
+                        if (!string.IsNullOrEmpty(entStr) && entStr.StartsWith("CAT_REORDER|", StringComparison.Ordinal))
+                        {
+                            string entSrcCatId = entStr.Substring("CAT_REORDER|".Length);
+                            if (entSrcCatId == catId)
+                            {
+                                e.Effect = DragDropEffects.None;
+                                ClearSidebarReorderEdges();
+                                return;
+                            }
+                            Point sbEntPt = btn.PointToClient(new Point(e.X, e.Y));
+                            int sbEntEdge = sbEntPt.Y >= (btn.Height / 2) ? 2 : 1;
+                            for (int sbLoopI = 0; sbLoopI < CategoryButtons.Count; sbLoopI++)
+                            {
+                                EmbossedButton sbLoopB = CategoryButtons[sbLoopI];
+                                if (sbLoopB != null && !sbLoopB.IsDisposed && sbLoopB.ShowDragGrip)
+                                {
+                                    int nextEdge = (sbLoopB == btn) ? sbEntEdge : 0;
+                                    if (sbLoopB.ReorderDropEdge != nextEdge)
+                                    {
+                                        sbLoopB.ReorderDropEdge = nextEdge;
+                                        sbLoopB.Invalidate();
+                                    }
+                                }
+                            }
+                            e.Effect = DragDropEffects.Move;
+                            PumpDragVisualsNow();
+                            return;
+                        }
                         e.Effect = (!string.IsNullOrEmpty(entStr) && entStr.StartsWith("PC_IMPORT|", StringComparison.Ordinal))
                             ? DragDropEffects.Copy
                             : DragDropEffects.Move;
@@ -4655,6 +5102,35 @@ ${progInitLines}
                     else if (e.Data.GetDataPresent(typeof(string)))
                     {
                         string ovStr = e.Data.GetData(typeof(string)) as string;
+                        if (!string.IsNullOrEmpty(ovStr) && ovStr.StartsWith("CAT_REORDER|", StringComparison.Ordinal))
+                        {
+                            string ovSrcCatId = ovStr.Substring("CAT_REORDER|".Length);
+                            if (ovSrcCatId == catId)
+                            {
+                                e.Effect = DragDropEffects.None;
+                                ClearSidebarReorderEdges();
+                                PumpDragVisualsNow();
+                                return;
+                            }
+                            Point sbOvPt = btn.PointToClient(new Point(e.X, e.Y));
+                            int sbOvEdge = sbOvPt.Y >= (btn.Height / 2) ? 2 : 1;
+                            for (int sbOvI = 0; sbOvI < CategoryButtons.Count; sbOvI++)
+                            {
+                                EmbossedButton sbOvB = CategoryButtons[sbOvI];
+                                if (sbOvB != null && !sbOvB.IsDisposed && sbOvB.ShowDragGrip)
+                                {
+                                    int nextOvEdge = (sbOvB == btn) ? sbOvEdge : 0;
+                                    if (sbOvB.ReorderDropEdge != nextOvEdge)
+                                    {
+                                        sbOvB.ReorderDropEdge = nextOvEdge;
+                                        sbOvB.Invalidate();
+                                    }
+                                }
+                            }
+                            e.Effect = DragDropEffects.Move;
+                            PumpDragVisualsNow();
+                            return;
+                        }
                         e.Effect = (!string.IsNullOrEmpty(ovStr) && ovStr.StartsWith("PC_IMPORT|", StringComparison.Ordinal))
                             ? DragDropEffects.Copy
                             : DragDropEffects.Move;
@@ -4667,11 +5143,17 @@ ${progInitLines}
                 };
                 btn.DragLeave += (s, e) =>
                 {
+                    if (btn.ReorderDropEdge != 0)
+                    {
+                        btn.ReorderDropEdge = 0;
+                        btn.Invalidate();
+                    }
                     btn.SetDropVisual(IsDragBroadcastActive || btn.IsDropReady, false);
                 };
                 btn.DragDrop += (s, e) =>
                 {
                     BroadcastPcDragFeedback(false);
+                    ClearSidebarReorderEdges();
                     RecentlyDroppedCategoryId = catId;
                     RecentlyDroppedUntilUtc = DateTime.UtcNow.AddSeconds(4);
                     RecentlyDroppedScreenPt = new Point(e.X, e.Y);
@@ -4706,6 +5188,31 @@ ${progInitLines}
                         return;
                     }
                     string catDropSrcId = e.Data.GetData(typeof(string)) as string;
+                    if (!string.IsNullOrEmpty(catDropSrcId) && catDropSrcId.StartsWith("CAT_REORDER|", StringComparison.Ordinal))
+                    {
+                        string srcReorderCatId = catDropSrcId.Substring("CAT_REORDER|".Length);
+                        Point sbDropPt = btn.PointToClient(new Point(e.X, e.Y));
+                        bool catDropAfter = sbDropPt.Y >= (btn.Height / 2);
+                        PendingQuickDropFlash = false;
+                        if (ReorderCategoryRelative(srcReorderCatId, catId, catDropAfter))
+                        {
+                            RecentlyDroppedCategoryId = srcReorderCatId;
+                            SaveCatalog();
+                            RefreshCategories();
+                            RefreshGrid();
+                            if (StatusLabel != null)
+                            {
+                                StatusLabel.Text = IsKorean
+                                    ? "서브폴더 순서가 변경되었습니다."
+                                    : "Subfolder order updated.";
+                            }
+                        }
+                        else
+                        {
+                            PendingSidebarDropFlash = false;
+                        }
+                        return;
+                    }
                     if (!string.IsNullOrEmpty(catDropSrcId) && catDropSrcId.StartsWith("PC_IMPORT|", StringComparison.Ordinal))
                     {
                         string[] pcParts = catDropSrcId.Split(new char[] { '|' }, 3);
@@ -4881,6 +5388,11 @@ ${progInitLines}
                     else if (e.Data.GetDataPresent(typeof(string)))
                     {
                         string qfEntStr = e.Data.GetData(typeof(string)) as string;
+                        if (!string.IsNullOrEmpty(qfEntStr) && qfEntStr.StartsWith("CAT_REORDER|", StringComparison.Ordinal))
+                        {
+                            e.Effect = DragDropEffects.None;
+                            return;
+                        }
                         e.Effect = (!string.IsNullOrEmpty(qfEntStr) && qfEntStr.StartsWith("PC_IMPORT|", StringComparison.Ordinal))
                             ? DragDropEffects.Copy
                             : DragDropEffects.Move;
@@ -4902,6 +5414,12 @@ ${progInitLines}
                     else if (e.Data.GetDataPresent(typeof(string)))
                     {
                         string qfOvStr = e.Data.GetData(typeof(string)) as string;
+                        if (!string.IsNullOrEmpty(qfOvStr) && qfOvStr.StartsWith("CAT_REORDER|", StringComparison.Ordinal))
+                        {
+                            e.Effect = DragDropEffects.None;
+                            PumpDragVisualsNow();
+                            return;
+                        }
                         e.Effect = (!string.IsNullOrEmpty(qfOvStr) && qfOvStr.StartsWith("PC_IMPORT|", StringComparison.Ordinal))
                             ? DragDropEffects.Copy
                             : DragDropEffects.Move;
@@ -8265,6 +8783,36 @@ ${progInitLines}
                 if (destIdx > Programs.Count) destIdx = Programs.Count;
                 Programs.Insert(destIdx, movedItem);
             }
+            return true;
+        }
+
+        private bool ReorderCategoryRelative(string draggedCatId, string targetCatId, bool insertAfter)
+        {
+            if (string.IsNullOrEmpty(draggedCatId) || string.IsNullOrEmpty(targetCatId) || draggedCatId == targetCatId) return false;
+            var orderedCats = Categories.OrderBy(c => c.Order).ToList();
+            int srcCatIdx = orderedCats.FindIndex(c => c.Id == draggedCatId);
+            int tgtCatIdx = orderedCats.FindIndex(c => c.Id == targetCatId);
+            if (srcCatIdx < 0 || tgtCatIdx < 0) return false;
+
+            var movedCat = orderedCats[srcCatIdx];
+            orderedCats.RemoveAt(srcCatIdx);
+            int nextTgtCatIdx = orderedCats.FindIndex(c => c.Id == targetCatId);
+            if (nextTgtCatIdx < 0)
+            {
+                orderedCats.Add(movedCat);
+            }
+            else
+            {
+                int destCatIdx = insertAfter ? nextTgtCatIdx + 1 : nextTgtCatIdx;
+                if (destCatIdx > orderedCats.Count) destCatIdx = orderedCats.Count;
+                orderedCats.Insert(destCatIdx, movedCat);
+            }
+            for (int ordIdx = 0; ordIdx < orderedCats.Count; ordIdx++)
+            {
+                orderedCats[ordIdx].Order = ordIdx + 1;
+            }
+            Categories.Clear();
+            Categories.AddRange(orderedCats);
             return true;
         }
 
