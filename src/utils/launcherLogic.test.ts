@@ -644,6 +644,7 @@ test('Windows .EXE generator and ZIP archive builder produce valid outputs', () 
   assert.ok(cs.includes('Total Selected Items: {0}'));
   assert.ok(cs.includes('SelectAllBtn.IsSelected = allVisibleChecked;'));
   assert.ok(cs.includes('SelectedBadgeWell.Width = Math.Max(156'));
+  assert.ok(cs.includes('QuickFilterLabel.Width = Math.Max(96'));
   assert.strictEqual(UI_COPY.ko.selectAllVisible, '현재 목록 전체 선택');
   assert.strictEqual(UI_COPY.ko.deselectAllVisible, '현재 목록 전체 해제');
   assert.strictEqual(UI_COPY.ko.selectedCountLabel, '전체 선택된 프로그램 항목');

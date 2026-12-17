@@ -3371,16 +3371,17 @@ ${progInitLines}
             QuickFilterLabel = new Label
             {
                 Left = 16,
-                Top = 64,
-                Width = 82,
-                Height = 20,
+                Top = 62,
+                Width = 108,
+                Height = 22,
+                TextAlign = ContentAlignment.MiddleLeft,
                 Font = new Font("Malgun Gothic", 8.3f, FontStyle.Bold)
             };
             QuickFilterFlowPanel = new FlowLayoutPanel
             {
-                Left = 102,
+                Left = 128,
                 Top = 55,
-                Width = 1176,
+                Width = 1150,
                 Height = 36,
                 WrapContents = false,
                 AutoScroll = false,
@@ -4095,6 +4096,12 @@ ${progInitLines}
                 }
                 if (QuickFilterFlowPanel != null)
                 {
+                    if (QuickFilterLabel != null)
+                    {
+                        Size qfLblSz = TextRenderer.MeasureText(QuickFilterLabel.Text ?? "", QuickFilterLabel.Font);
+                        QuickFilterLabel.Width = Math.Max(96, Math.Min(140, qfLblSz.Width + 12));
+                        QuickFilterFlowPanel.Left = QuickFilterLabel.Left + QuickFilterLabel.Width + 8;
+                    }
                     QuickFilterFlowPanel.Width = Math.Max(300, ToolbarPanel.ClientSize.Width - QuickFilterFlowPanel.Left - 16);
                 }
             }
